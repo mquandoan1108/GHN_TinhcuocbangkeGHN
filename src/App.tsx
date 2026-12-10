@@ -609,6 +609,7 @@ export default function App() {
             onQuickCreateCustomer={(maKH, shortName) =>
               openCreateModal({ maKH, shortName })
             }
+            onImportTariffExcel={handleImportTariffExcel}
             onExportExcel={handleExportExcel}
             onBatchExport={handleBatchExport}
           />

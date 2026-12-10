@@ -201,22 +201,53 @@ export function getEffectivePricingMethod(cfg: CustomerConfig): PricingMethod {
   return cfg.maKH === '5552098' || cfg.maKH === '5325560' ? 'min20_plus_excess' : 'flat_tier';
 }
 
+export function getZoneOrRouteKey(val: unknown): string {
+  const s = String(val ?? '').trim();
+  if (!s) return '';
+  const cleaned = s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/^(tp\.?|thanh pho|tinh)\s+/i, '')
+    .replace(/[-–_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned === 'hcm' || cleaned === 'tp hcm' || cleaned === 'sai gon') return 'ho chi minh';
+  if (cleaned === 'hn' || cleaned === 'tp hn') return 'ha noi';
+  return cleaned;
+}
+
+export function extractOrderWeightGrams(
+  row: RawOrderRow,
+  formula?: PricingFormulaConfig
+): number {
+  const field = formula?.weightField || 'KLTinhCuoc';
+  let rawVal = 0;
+  if (field === 'MAX_TL_KL') {
+    const tl = Number(row.TLThucTe) || 0;
+    const klqd = Number(row.KLQuyDoi) || 0;
+    const kltc = Number(row.KLTinhCuoc) || 0;
+    rawVal = Math.max(tl, klqd) || kltc;
+  } else {
+    rawVal = Number(row[field] ?? row.KLTinhCuoc) || 0;
+  }
+  if (rawVal <= 0) return 0;
+  return formula?.weightUnit === 'kg' ? rawVal * 1000 : rawVal;
+}
+
 function findMatchingBracket(
   weightKg: number,
   brackets: WeightBracket[]
 ): WeightBracket | undefined {
   for (let i = 0; i < brackets.length; i++) {
     const b = brackets[i];
-    const aboveMin = i === 0 ? weightKg >= b.minKg : weightKg > b.minKg || (b.minKg === 0 && weightKg >= 0);
-    if (!aboveMin && weightKg < b.minKg) continue;
-
     if (b.maxKg === null || b.maxKg === undefined) {
-      if (weightKg >= b.minKg) return b;
-    } else {
-      const inclusive = b.maxInclusive !== false;
-      if (inclusive ? weightKg <= b.maxKg : weightKg < b.maxKg) {
-        return b;
-      }
+      return b;
+    }
+    const inclusive = b.maxInclusive !== false;
+    if (inclusive ? weightKg <= b.maxKg : weightKg < b.maxKg) {
+      return b;
     }
   }
   return brackets[brackets.length - 1];
@@ -256,11 +287,14 @@ function calculateDynamicBracketFee(
     }
     let total = lastFlatBracket ? getBracketPrice(tier, lastFlatBracket.id) : 0;
     const baseBoundary = formula.baseMinKg ?? lastFlatBracket?.maxKg ?? 0;
+    const effectiveKg = formula.excessRounding === 'round_excess'
+      ? baseBoundary + roundWeightByStep(Math.max(0, rawKg - baseBoundary), step)
+      : roundedKg;
     for (const b of brackets) {
       if (b.rateType !== 'per_kg') continue;
       const lower = Math.max(b.minKg, baseBoundary);
       const upper = b.maxKg ?? Infinity;
-      const slice = Math.max(0, Math.min(roundedKg, upper) - lower);
+      const slice = Math.max(0, Math.min(effectiveKg, upper) - lower);
       if (slice > 0) {
         total += slice * getBracketPrice(tier, b.id);
       }
@@ -285,8 +319,10 @@ function calculateDynamicBracketFee(
 
   const baseKg = formula.baseMinKg ?? lastFlatBracket?.maxKg ?? 0;
   const basePrice = lastFlatBracket ? getBracketPrice(tier, lastFlatBracket.id) : 0;
-  const excessRawKg = Math.max(0, rawKg - baseKg);
-  const excessRoundedKg = roundWeightByStep(excessRawKg, step);
+  const excessRoundedKg =
+    formula.excessRounding === 'round_total_first'
+      ? Math.max(0, roundedKg - baseKg)
+      : roundWeightByStep(Math.max(0, rawKg - baseKg), step);
   return {
     fee: Math.round(basePrice + excessRoundedKg * getBracketPrice(tier, matched.id)),
     billedKg: roundedKg,
@@ -325,9 +361,9 @@ export function calculateOrderCharges(row: RawOrderRow, cfg: CustomerConfig): Or
   const denTinhDisplay = resolveProvinceOrFromQuan(row.DenTinh, row.DenQuan, cfg);
   // Keep DenQuan completely intact (including "Huyện" / "Thị xã") for VSVX detection
   const denQuan = String(row.DenQuan || '').trim();
+  const denTinhStr = String(row.DenTinh || '').trim();
   const trangThai = String(row.TrangThai || '').trim();
-  const weightField = cfg.pricingFormula?.weightField || 'KLTinhCuoc';
-  const klTinhCuoc = Number(row[weightField] ?? row.KLTinhCuoc) || 0;
+  const klTinhCuoc = extractOrderWeightGrams(row, cfg.pricingFormula);
   const giaTriKhaiGia = Number(row.GiaTriKhaiGia) || 0;
 
   let vungDi = '';
@@ -346,27 +382,77 @@ export function calculateOrderCharges(row: RawOrderRow, cfg: CustomerConfig): Or
   } else {
     const zoneMap = cfg.zoneMap || STANDARD_ZONE_MAP;
     const useQuanFirst = cfg.zoneSourceField !== 'tinh_only';
+    const tuQuanKey = getZoneOrRouteKey(row.TuQuan);
+    const denQuanKey = getZoneOrRouteKey(row.DenQuan);
+    const zDirectTu = tuQuanKey
+      ? zoneMap.find((z) => getZoneOrRouteKey(z[0]) === tuQuanKey)
+      : undefined;
+    const zDirectDen = denQuanKey
+      ? zoneMap.find((z) => getZoneOrRouteKey(z[0]) === denQuanKey)
+      : undefined;
+
     const tuFromQuan = useQuanFirst ? extractProvinceFromQuan(row.TuQuan, zoneMap) : '';
     const denFromQuan = useQuanFirst ? extractProvinceFromQuan(row.DenQuan, zoneMap) : '';
     const lookupTuKey = tuFromQuan ? getProvinceCanonicalKey(tuFromQuan) : tuTinhKey;
     const lookupDenKey = denFromQuan ? getProvinceCanonicalKey(denFromQuan) : denTinhKey;
 
-    const z1 = zoneMap.find((z) => getProvinceCanonicalKey(z[0]) === lookupTuKey);
-    const z2 = zoneMap.find((z) => getProvinceCanonicalKey(z[0]) === lookupDenKey);
+    const z1 = zDirectTu || zoneMap.find((z) => getProvinceCanonicalKey(z[0]) === lookupTuKey);
+    const z2 = zDirectDen || zoneMap.find((z) => getProvinceCanonicalKey(z[0]) === lookupDenKey);
     vungDi = z1 ? z1[1] : tuFromQuan || tuTinhDisplay;
     vungDen = z2 ? z2[1] : denFromQuan || denTinhDisplay;
 
-    const vungDiNorm = vungDi.trim().toLowerCase();
-    const vungDenNorm = vungDen.trim().toLowerCase();
-    const rt = (cfg.zoneRoutes || STANDARD_ZONE_ROUTES).find(
-      (r) => r[0].trim().toLowerCase() === vungDiNorm && r[1].trim().toLowerCase() === vungDenNorm
+    const rRules = cfg.routeFormulaRules;
+    const isSameProvince = Boolean(
+      rRules?.sameProvincePrefix && tuTinhKey && denTinhKey && tuTinhKey === denTinhKey
     );
-    routeCode = rt ? rt[2] : 'Liên vùng';
+
+    if (isSameProvince && rRules?.sameProvincePrefix) {
+      routeCode = rRules.sameProvincePrefix;
+    } else {
+      const vungDiKey = getZoneOrRouteKey(vungDi);
+      const vungDenKey = getZoneOrRouteKey(vungDen);
+      const rt = (cfg.zoneRoutes || STANDARD_ZONE_ROUTES).find(
+        (r) => getZoneOrRouteKey(r[0]) === vungDiKey && getZoneOrRouteKey(r[1]) === vungDenKey
+      );
+      routeCode = rt ? rt[2] : 'Liên vùng';
+    }
+
+    if (rRules?.appendUrbanRural) {
+      const urbanLbl = rRules.urbanLabel || 'Urban';
+      const ruralLbl = rRules.ruralLabel || 'Rural';
+      const alreadyTagged =
+        routeCode.toLowerCase().endsWith(`-${urbanLbl.toLowerCase()}`) ||
+        routeCode.toLowerCase().endsWith(`-${ruralLbl.toLowerCase()}`);
+
+      if (!alreadyTagged) {
+        const areaText =
+          rRules.urbanLookupField === 'DenTinh'
+            ? String(row.DenTinh || '').trim()
+            : String(row.DenQuan || row.DenTinh || '').trim();
+        const areaKey = getZoneOrRouteKey(areaText);
+        const areaMap = rRules.urbanAreaMap || [];
+        const matchedArea = areaKey
+          ? areaMap.find((m) => getZoneOrRouteKey(m[0]) === areaKey)
+          : undefined;
+
+        const matchTargetKey = getZoneOrRouteKey(rRules.urbanMatchValue || 'Noi Thanh');
+        let isUrban = false;
+        if (matchedArea) {
+          isUrban = getZoneOrRouteKey(matchedArea[1]) === matchTargetKey;
+        } else if (areaMap.length === 0) {
+          isUrban = /^(quận|q\.|thành phố|tp\.)/i.test(areaText) && !/huyện|thị xã/i.test(areaText);
+        }
+        routeCode = `${routeCode}-${isUrban ? urbanLbl : ruralLbl}`;
+      }
+    }
   }
 
   let billedKg = klTinhCuoc > 0 ? Math.ceil(klTinhCuoc / 1000) : 0;
+  const routeCodeKey = getZoneOrRouteKey(routeCode);
   const tier = (cfg.prices || []).find(
-    (p) => String(p.code).trim().toLowerCase() === String(routeCode).trim().toLowerCase()
+    (p) =>
+      String(p.code).trim().toLowerCase() === String(routeCode).trim().toLowerCase() ||
+      getZoneOrRouteKey(p.code) === routeCodeKey
   );
   const pricingMethod = getEffectivePricingMethod(cfg);
   let phiGiaoHang = 0;
@@ -418,10 +504,17 @@ export function calculateOrderCharges(row: RawOrderRow, cfg: CustomerConfig): Or
 
   const vsvxPct = Number(cfg.surcharges?.vsvxPct) || 0;
   const vsvxKeywords = cfg.surcharges?.vsvxKeywords;
+  const vsvxSource = cfg.surcharges?.vsvxSourceField || 'DenQuan';
+  const vsvxText =
+    vsvxSource === 'DenTinh'
+      ? denTinhStr
+      : vsvxSource === 'both'
+        ? `${denQuan} ${denTinhStr}`.trim()
+        : denQuan;
   const isVSVX =
     vsvxKeywords && vsvxKeywords.length > 0
-      ? vsvxKeywords.some((kw) => denQuan.toLowerCase().includes(kw.toLowerCase()))
-      : /huyện|thị xã/i.test(denQuan);
+      ? vsvxKeywords.some((kw) => vsvxText.toLowerCase().includes(kw.toLowerCase()))
+      : /huyện|thị xã/i.test(vsvxText);
   const phiVSVX = vsvxPct > 0 && isVSVX ? Math.round(phiGiaoHang * (vsvxPct / 100)) : 0;
 
   const insPct = Number(cfg.surcharges?.insPct) || 0;

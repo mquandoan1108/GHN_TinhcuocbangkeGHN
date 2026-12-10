@@ -7,6 +7,7 @@ import {
   Database,
   FileCheck2,
   FileDown,
+  FileUp,
   GitCompare,
   Inbox,
   Info,
@@ -54,6 +55,7 @@ interface ReconcileWorkspaceProps {
   onSelectMaKH: (maKH: string) => void;
   onChangePeriod: (val: string) => void;
   onQuickCreateCustomer: (maKH: string, shortName: string) => void;
+  onImportTariffExcel: (file: File) => void;
   onExportExcel: () => void;
   onBatchExport: () => void;
 }
@@ -76,6 +78,7 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
   onSelectMaKH,
   onChangePeriod,
   onQuickCreateCustomer,
+  onImportTariffExcel,
   onExportExcel,
   onBatchExport,
 }) => {
@@ -518,18 +521,34 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
                 </select>
 
                 {selectedMaKH && !activeConfig && rawRows.length > 0 && (
-                  <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="text-amber-900">
                       Mã KH <b>{selectedMaKH}</b> {unconfiguredRawName ? `(${unconfiguredRawName})` : ''} chưa có bảng giá cấu hình.
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onQuickCreateCustomer(selectedMaKH, unconfiguredRawName)}
-                      className="bg-ghn-orange text-white font-semibold px-2.5 py-1 rounded-md hover:bg-ghn-orange-dark shrink-0 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Cấu hình ngay</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <label className="bg-ghn-navy text-white font-semibold px-2.5 py-1 rounded-md hover:bg-ghn-navy-dark inline-flex items-center gap-1 cursor-pointer whitespace-nowrap">
+                        <FileUp className="w-3.5 h-3.5" />
+                        <span>Học từ File KH</span>
+                        <input
+                          type="file"
+                          accept=".xlsx,.xls,.xlsb"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) onImportTariffExcel(f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => onQuickCreateCustomer(selectedMaKH, unconfiguredRawName)}
+                        className="bg-ghn-orange text-white font-semibold px-2.5 py-1 rounded-md hover:bg-ghn-orange-dark inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Tạo tay</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -586,6 +605,9 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
                       return `Khung động (${count} nấc · ${step === 0 ? 'kg thực' : `${step}kg`})`;
                     })()}{' '}
                     · VAT: <b>{activeConfig.surcharges.vatPct}%</b>
+                    {activeConfig.learnedMeta?.verified100Pct && (
+                      <span className="text-emerald-700 font-semibold"> · Khớp 100% mẫu</span>
+                    )}
                   </span>
                 </div>
                 <div>
@@ -814,7 +836,7 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
                             Khách hàng {selectedMaKH} chưa có bảng giá
                           </p>
                           <p className="text-xs text-slate-500">
-                            Nhấn &ldquo;Cấu hình ngay&rdquo; ở mục 2 để thiết lập đơn giá và quy tắc phụ phí cho khách hàng này.
+                            Chọn &ldquo;Học từ File KH&rdquo; ở mục 2 để hệ thống học từ file Excel hoàn chỉnh (BK, data bi, Price, Route, Zone) hoặc &ldquo;Tạo tay&rdquo; để nhập bảng giá.
                           </p>
                         </>
                       ) : (

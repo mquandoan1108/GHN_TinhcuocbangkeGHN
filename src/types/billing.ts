@@ -20,7 +20,9 @@ export interface PricingFormulaConfig {
   mode: BracketCalculationMode;
   roundingStepKg: WeightRoundingStep;
   baseMinKg?: number;
-  weightField?: 'KLTinhCuoc' | 'TLThucTe' | 'KLQuyDoi';
+  weightField?: 'KLTinhCuoc' | 'TLThucTe' | 'KLQuyDoi' | 'MAX_TL_KL';
+  weightUnit?: 'g' | 'kg';
+  excessRounding?: 'round_excess' | 'round_total_first';
   learnedFormulaPreview?: string;
 }
 
@@ -41,6 +43,7 @@ export interface SurchargeConfig {
   insThreshold: number;
   vatPct: number;
   vsvxKeywords?: string[];
+  vsvxSourceField?: 'DenQuan' | 'DenTinh' | 'both';
   returnStatuses?: string[];
 }
 
@@ -55,8 +58,24 @@ export interface LearnedTariffMetadata {
   };
   sampleTotal: number;
   sampleExactMatch: number;
+  routeMatchCount?: number;
+  feeMatchCount?: number;
+  verified100Pct?: boolean;
+  routeStructure?: 'matrix_2d' | 'list_3col';
+  routeMatrixOrientation?: 'row_to_col' | 'col_to_row';
+  skippedVerifyFields?: string[];
   warnings: string[];
   importedAt: string;
+}
+
+export interface RouteFormulaRules {
+  sameProvincePrefix?: string;
+  appendUrbanRural?: boolean;
+  urbanMatchValue?: string;
+  urbanLabel?: string;
+  ruralLabel?: string;
+  urbanLookupField?: 'DenQuan' | 'DenTinh';
+  urbanAreaMap?: [string, string][];
 }
 
 export interface CustomerConfig {
@@ -68,6 +87,7 @@ export interface CustomerConfig {
   contact: string;
   routingMode: RoutingMode;
   zoneSourceField?: 'quan_then_tinh' | 'tinh_only';
+  routeFormulaRules?: RouteFormulaRules;
   pricingMethod?: PricingMethod;
   weightBrackets?: WeightBracket[];
   pricingFormula?: PricingFormulaConfig;

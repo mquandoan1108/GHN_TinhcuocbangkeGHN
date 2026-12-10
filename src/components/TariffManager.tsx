@@ -154,7 +154,7 @@ export const TariffManager: React.FC<TariffManagerProps> = ({
                       <p className="text-[11px] text-emerald-700 font-medium mt-0.5 truncate tabular-nums">
                         Học từ file: {c.learnedMeta.sourceFileName}
                         {c.learnedMeta.sampleTotal > 0 &&
-                          ` · Khớp ${c.learnedMeta.sampleExactMatch}/${c.learnedMeta.sampleTotal} đơn mẫu`}
+                          ` · ${c.learnedMeta.verified100Pct ? 'Đã kiểm chứng khớp 100%' : 'Khớp'} (${c.learnedMeta.sampleExactMatch}/${c.learnedMeta.sampleTotal} đơn mẫu)`}
                       </p>
                     )}
                   </div>
