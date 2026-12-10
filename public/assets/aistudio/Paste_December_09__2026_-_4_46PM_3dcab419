@@ -1,0 +1,2245 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GHN B2B — Hệ Thống Đối Soát & Xuất Bảng Kê Cước</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- SheetJS (XLSX / XLSB / CSV reader & writer) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+          colors: {
+            ghn: {
+              orange: '#F26522',
+              orangeDark: '#D95314',
+              orangeLight: '#FFF3ED',
+              navy: '#00467F',
+              navyDark: '#00325C',
+              slate: '#0F172A'
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #F8FAFC;
+      color: #0F172A;
+    }
+    /* Custom scrollbar for dense financial tables */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #F1F5F9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #CBD5E1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94A3B8;
+    }
+    .tab-active {
+      border-bottom: 2px solid #F26522;
+      color: #F26522;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-md"></div>
+
+  <!-- Top Navigation Header -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="bg-ghn-orange text-white font-extrabold px-3 py-1.5 rounded-lg tracking-tight text-lg flex items-center gap-1.5 shadow-sm">
+          <span>GHN</span>
+          <span class="bg-white/20 text-xs font-semibold px-1.5 py-0.5 rounded">B2B</span>
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold leading-tight">Hệ Thống Đối Soát & Xuất Bảng Kê Cước</h1>
+          <p class="text-[11px] text-slate-400 hidden sm:block">Revenue Management & B2B Billing Automation</p>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex items-center gap-1 sm:gap-2 bg-slate-800/80 p-1 rounded-xl border border-slate-700/70">
+        <button id="nav-reconcile" onclick="switchMainTab('reconcile')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-ghn-orange text-white shadow">
+          <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+          <span>Đối Soát & Xuất Bảng Kê</span>
+        </button>
+        <button id="nav-tariffs" onclick="switchMainTab('tariffs')" class="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition-all">
+          <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+          <span>Quản Lý Bảng Giá KH</span>
+          <span id="customer-count-badge" class="bg-slate-700 text-slate-200 text-[11px] px-1.5 py-0.2 rounded-full">2</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT AREA -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-6">
+
+    <!-- ===================================================================== -->
+    <!-- TAB 1: ĐỐI SOÁT & XUẤT BẢNG KÊ                                        -->
+    <!-- ===================================================================== -->
+    <section id="view-reconcile" class="space-y-6">
+
+      <!-- Top Control Grid: Step 1 (Upload) + Step 2 (Select Customer & Period) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Step 1: Upload Raw Data -->
+        <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <div class="flex items-center gap-2">
+                <span class="w-6 h-6 rounded-full bg-ghn-orange text-white text-xs font-bold flex items-center justify-center">1</span>
+                <h2 class="font-bold text-slate-800 text-sm sm:text-base">Nạp Dữ Liệu Thô (Raw BI)</h2>
+              </div>
+              <button onclick="loadDemoRawData()" class="text-xs font-medium text-ghn-navy hover:text-ghn-orange bg-blue-50 hover:bg-orange-50 px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1">
+                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                <span>Nạp dữ liệu Demo</span>
+              </button>
+            </div>
+
+            <div id="dropzone" onclick="document.getElementById('raw-file-input').click()"
+                 class="border-2 border-dashed border-slate-300 hover:border-ghn-orange bg-slate-50/70 hover:bg-ghn-orangeLight/30 rounded-xl p-5 text-center cursor-pointer transition-all group">
+              <input type="file" id="raw-file-input" accept=".xlsb,.xlsx,.xls,.csv" class="hidden" onchange="handleRawFileUpload(event)" />
+              <div class="w-11 h-11 rounded-full bg-white shadow-sm border border-slate-200 flex items-center justify-center mx-auto mb-2.5 group-hover:scale-105 transition-transform">
+                <i data-lucide="upload-cloud" class="w-5 h-5 text-ghn-orange"></i>
+              </div>
+              <p class="text-sm font-semibold text-slate-700">Kéo thả file <span class="text-ghn-orange">.xlsb, .xlsx, .csv</span> vào đây</p>
+              <p class="text-xs text-slate-500 mt-1">Hỗ trợ đọc trực tiếp file Raw_B2B lớn từ BI (không lọc trạng thái, lọc chuẩn theo MaKH)</p>
+            </div>
+          </div>
+
+          <!-- Loaded File Info Banner -->
+          <div id="raw-file-status" class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+            <span class="flex items-center gap-1.5">
+              <i data-lucide="info" class="w-4 h-4 text-slate-400"></i>
+              <span>Chưa có file raw nào được tải lên</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Step 2: Select Customer & Period -->
+        <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-3">
+              <div class="flex items-center gap-2">
+                <span class="w-6 h-6 rounded-full bg-ghn-orange text-white text-xs font-bold flex items-center justify-center">2</span>
+                <h2 class="font-bold text-slate-800 text-sm sm:text-base">Chọn Khách Hàng & Kỳ Đối Soát</h2>
+              </div>
+              <div id="sheet-selector-wrap" class="hidden items-center gap-2">
+                <label class="text-xs text-slate-500 font-medium">Sheet dữ liệu:</label>
+                <select id="raw-sheet-select" onchange="onRawSheetChange()" class="text-xs border border-slate-300 rounded-lg px-2 py-1 bg-white font-medium text-slate-700 focus:outline-none focus:border-ghn-orange"></select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-4">
+              <!-- Customer Select -->
+              <div class="sm:col-span-7">
+                <label class="block text-xs font-semibold text-slate-600 mb-1.5">Mã Khách Hàng (MaKH)</label>
+                <select id="selected-makh" onchange="runReconciliation()" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-ghn-orange/20 focus:border-ghn-orange">
+                  <option value="">-- Vui lòng nạp file Raw hoặc Dữ liệu Demo --</option>
+                </select>
+                <div id="makh-config-alert" class="mt-2 hidden"></div>
+              </div>
+
+              <!-- Period Input -->
+              <div class="sm:col-span-5">
+                <label class="block text-xs font-semibold text-slate-600 mb-1.5">Tiêu đề Kỳ / Tháng Đối Soát</label>
+                <input type="text" id="period-label" value="THÁNG 11-2026" oninput="updateExportPreviewName()"
+                       placeholder="VD: THÁNG 11-2026"
+                       class="w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-ghn-orange/20 focus:border-ghn-orange" />
+                <p class="text-[11px] text-slate-400 mt-1">Hiển thị tại tiêu đề Bảng Kê (Dòng 11)</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Selected Customer Legal & Tariff Summary Strip -->
+          <div id="customer-summary-strip" class="mt-4 pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs bg-slate-50 p-3 rounded-xl">
+            <div class="text-slate-500">Chọn khách hàng để xem thông tin pháp lý & quy tắc tính cước.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div id="kpi-section" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between text-slate-500 text-xs font-medium mb-1">
+            <span>Tổng Số Đơn</span>
+            <i data-lucide="package" class="w-4 h-4 text-slate-400"></i>
+          </div>
+          <div id="kpi-orders" class="text-xl sm:text-2xl font-extrabold text-slate-800">0</div>
+          <div id="kpi-weight" class="text-[11px] text-slate-400 mt-1">Tổng KL: 0 kg</div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between text-slate-500 text-xs font-medium mb-1">
+            <span>Cước Tính Lại (Chưa VAT)</span>
+            <i data-lucide="calculator" class="w-4 h-4 text-ghn-orange"></i>
+          </div>
+          <div id="kpi-calc-total" class="text-lg sm:text-xl font-extrabold text-ghn-orange">0 đ</div>
+          <div class="text-[11px] text-slate-400 mt-1">Theo bảng giá KH</div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between text-slate-500 text-xs font-medium mb-1">
+            <span>Cước Raw Hệ Thống</span>
+            <i data-lucide="database" class="w-4 h-4 text-blue-500"></i>
+          </div>
+          <div id="kpi-raw-total" class="text-lg sm:text-xl font-extrabold text-slate-700">0 đ</div>
+          <div class="text-[11px] text-slate-400 mt-1">Cột TongCuoc trên BI</div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between text-slate-500 text-xs font-medium mb-1">
+            <span>Chênh Lệch (Tính lại - Raw)</span>
+            <i data-lucide="git-compare" class="w-4 h-4 text-amber-500"></i>
+          </div>
+          <div id="kpi-diff-total" class="text-lg sm:text-xl font-extrabold text-slate-800">0 đ</div>
+          <div id="kpi-diff-count" class="text-[11px] text-slate-400 mt-1">0 đơn lệch cước</div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+          <div class="flex items-center justify-between text-slate-500 text-xs font-medium mb-1">
+            <span id="kpi-vat-label">Thuế VAT (8%)</span>
+            <i data-lucide="percent" class="w-4 h-4 text-slate-400"></i>
+          </div>
+          <div id="kpi-vat-total" class="text-lg sm:text-xl font-extrabold text-slate-700">0 đ</div>
+          <div class="text-[11px] text-slate-400 mt-1">Tính trên cước bảng kê</div>
+        </div>
+
+        <div class="bg-gradient-to-br from-ghn-navy to-ghn-navyDark text-white rounded-2xl p-4 shadow-sm">
+          <div class="flex items-center justify-between text-blue-200 text-xs font-medium mb-1">
+            <span>Tổng Thanh Toán (Gồm VAT)</span>
+            <i data-lucide="badge-check" class="w-4 h-4 text-emerald-300"></i>
+          </div>
+          <div id="kpi-grand-total" class="text-lg sm:text-xl font-extrabold text-white">0 đ</div>
+          <div class="text-[11px] text-blue-200 mt-1">Giá trị xuất hóa đơn</div>
+        </div>
+      </div>
+
+      <!-- Audit Table & Export Toolbar -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <!-- Toolbar -->
+        <div class="p-4 sm:p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="setOrderFilter('all')" id="filter-all" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white transition-all">
+              Tất cả đơn (<span id="cnt-all">0</span>)
+            </button>
+            <button onclick="setOrderFilter('diff')" id="filter-diff" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all">
+              Lệch vs Raw (<span id="cnt-diff">0</span>)
+            </button>
+            <button onclick="setOrderFilter('return')" id="filter-return" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all">
+              Trả hàng (<span id="cnt-return">0</span>)
+            </button>
+            <button onclick="setOrderFilter('surcharge')" id="filter-surcharge" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all">
+              Có VSVX / Khai giá (<span id="cnt-surcharge">0</span>)
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3">
+            <!-- Search box -->
+            <div class="relative flex-1 sm:flex-initial">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input type="text" id="order-search" oninput="renderOrdersTable()" placeholder="Tìm Mã ĐH, Mã Shop, Tỉnh..."
+                     class="pl-9 pr-3 py-2 border border-slate-300 rounded-xl text-xs w-full sm:w-56 focus:outline-none focus:border-ghn-orange" />
+            </div>
+
+            <!-- Batch Export Button -->
+            <button id="btn-batch-export" onclick="exportAllConfiguredCustomers()" disabled
+                    class="px-3.5 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 transition-all"
+                    title="Xuất riêng từng file Excel cho tất cả khách hàng đã có cấu hình trong file Raw">
+              <i data-lucide="layers" class="w-4 h-4 text-ghn-navy"></i>
+              <span>Xuất Hàng Loạt</span>
+            </button>
+
+            <!-- Primary Export Excel Button -->
+            <button id="btn-export-excel" onclick="exportStatementExcel()" disabled
+                    class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-ghn-orange hover:bg-ghn-orangeDark text-white shadow-sm disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 transition-all">
+              <i data-lucide="file-down" class="w-4 h-4"></i>
+              <span>Xuất Bảng Kê Excel (.xlsx)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Export Filename Preview Bar -->
+        <div id="export-preview-bar" class="hidden bg-orange-50/70 px-5 py-2 border-b border-orange-100 flex items-center justify-between text-xs text-slate-600">
+          <div class="flex items-center gap-2">
+            <i data-lucide="file-check-2" class="w-4 h-4 text-ghn-orange"></i>
+            <span>Tên file xuất dự kiến: <strong id="export-filename-text" class="text-slate-900"></strong></span>
+          </div>
+          <span class="text-[11px] text-slate-500 hidden sm:inline">Gồm các sheet: <b>BK</b> (công thức động), <b>DATA BI</b>, <b>Price</b>, <b>Route</b><span id="zone-sheet-hint"></span></span>
+        </div>
+
+        <!-- Data Table -->
+        <div class="overflow-x-auto max-h-[560px]">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-100 text-slate-600 font-semibold sticky top-0 z-10 border-b border-slate-200">
+              <tr>
+                <th class="py-3 px-3 whitespace-nowrap">STT</th>
+                <th class="py-3 px-3 whitespace-nowrap">Mã ĐH</th>
+                <th class="py-3 px-3 whitespace-nowrap">Mã ĐH Shop</th>
+                <th class="py-3 px-3 whitespace-nowrap">Ngày Tạo</th>
+                <th class="py-3 px-3 whitespace-nowrap">Trạng Thái</th>
+                <th class="py-3 px-3 whitespace-nowrap">Hành Trình (Từ → Đến)</th>
+                <th class="py-3 px-3 whitespace-nowrap">Tuyến</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">KL (g)</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Phí Giao Hàng</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Phí Trả Hàng</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Phí VSVX</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Phí Khai Giá</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Phí Khác (Raw)</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap bg-orange-50/80 text-slate-800">Tổng Cước BK</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Cước Raw</th>
+                <th class="py-3 px-3 text-right whitespace-nowrap">Chênh Lệch</th>
+              </tr>
+            </thead>
+            <tbody id="orders-tbody" class="divide-y divide-slate-100">
+              <tr>
+                <td colspan="16" class="py-16 text-center text-slate-400">
+                  <div class="flex flex-col items-center gap-2">
+                    <i data-lucide="inbox" class="w-10 h-10 text-slate-300"></i>
+                    <p class="text-sm font-medium text-slate-500">Chưa có dữ liệu hiển thị</p>
+                    <p class="text-xs">Hãy tải file Raw Excel/XLSB lên ở Bước 1 hoặc nhấn <b>"Nạp dữ liệu Demo"</b> để trải nghiệm ngay.</p>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 2: QUẢN LÝ BẢNG GIÁ KHÁCH HÀNG                                    -->
+    <!-- ===================================================================== -->
+    <section id="view-tariffs" class="hidden space-y-6">
+
+      <!-- Top Action Bar -->
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-800">Danh Sách Cấu Hình & Bảng Giá Khách Hàng B2B</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Dữ liệu cấu hình được lưu tự động trên trình duyệt. Bạn có thể thêm khách mới bằng form hoặc import trực tiếp từ file Bảng Tính / Báo Giá.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button onclick="downloadTariffTemplate()" class="px-3.5 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-all">
+            <i data-lucide="download" class="w-4 h-4 text-ghn-navy"></i>
+            <span>Tải File Mẫu Bảng Giá</span>
+          </button>
+
+          <label class="px-3.5 py-2 rounded-xl text-xs font-semibold border border-ghn-navy text-ghn-navy hover:bg-blue-50 cursor-pointer flex items-center gap-1.5 transition-all">
+            <i data-lucide="file-up" class="w-4 h-4"></i>
+            <span>Import từ File Excel</span>
+            <input type="file" accept=".xlsx,.xls,.xlsb" class="hidden" onchange="handleImportTariffExcel(event)" />
+          </label>
+
+          <button onclick="openCustomerModal(null)" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-ghn-orange hover:bg-ghn-orangeDark text-white shadow-sm flex items-center gap-1.5 transition-all">
+            <i data-lucide="plus-circle" class="w-4 h-4"></i>
+            <span>Thêm Khách Hàng Mới</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Customer Cards Grid -->
+      <div id="customer-cards-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-6"></div>
+
+      <!-- Backup / Restore Footer -->
+      <div class="bg-slate-100/80 rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+        <div class="flex items-center gap-2">
+          <i data-lucide="shield-check" class="w-4 h-4 text-emerald-600"></i>
+          <span>Sao lưu & đồng bộ cấu hình bảng giá sang máy tính khác bằng file JSON:</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="exportConfigsJson()" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-semibold hover:bg-slate-50">Xuất Backup JSON</button>
+          <label class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-semibold hover:bg-slate-50 cursor-pointer">
+            Khôi phục JSON
+            <input type="file" accept=".json" class="hidden" onchange="importConfigsJson(event)" />
+          </label>
+          <button onclick="resetDefaultConfigs()" class="px-3 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 font-medium">Khôi phục mặc định 2 KH mẫu</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL: THÊM / CHỈNH SỬA BẢNG GIÁ KHÁCH HÀNG                           -->
+  <!-- ===================================================================== -->
+  <div id="customer-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 hidden flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden my-auto">
+
+      <!-- Modal Header -->
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-ghn-orange flex items-center justify-center">
+            <i data-lucide="user-plus" class="w-4 h-4 text-white"></i>
+          </div>
+          <div>
+            <h3 id="modal-title" class="font-bold text-base">Thêm Khách Hàng & Bảng Giá Mới</h3>
+            <p class="text-[11px] text-slate-400">Thiết lập thông tin xuất hóa đơn, cơ chế tra tuyến, đơn giá bậc thang và phụ phí</p>
+          </div>
+        </div>
+        <button onclick="closeCustomerModal()" class="text-slate-400 hover:text-white p-1.5 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Modal Body -->
+      <div class="p-6 overflow-y-auto space-y-6 flex-1">
+
+        <!-- REMINDER BANNER FOR VSVX & SURCHARGES (User Requirement #4) -->
+        <div class="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-r-xl flex items-start gap-3">
+          <i data-lucide="alert-triangle" class="w-5 h-5 text-amber-600 shrink-0 mt-0.5"></i>
+          <div class="text-xs text-amber-900 space-y-1">
+            <p class="font-bold text-sm text-amber-950">Lưu ý kiểm tra quy tắc Vùng Sâu Vùng Xa (VSVX) & Phụ phí khi thêm khách mới!</p>
+            <p>Mặc định bảng giá GHN B2B tính phụ phí <strong>VSVX = 20% Phí giao hàng</strong> cho đơn giao đến <em>Huyện / Thị xã</em>. Tuy nhiên quy tắc này <strong>tùy thuộc vào thỏa thuận từng khách hàng</strong> (có khách 20%, có khách 15% hoặc miễn VSVX 0%). Vui lòng xác nhận kỹ mục <strong>3. Quy tắc Phụ phí & VSVX</strong> bên dưới trước khi lưu!</p>
+          </div>
+        </div>
+
+        <!-- Section 1: Legal & Contact Info -->
+        <div>
+          <h4 class="text-xs font-bold uppercase tracking-wider text-ghn-navy mb-3 flex items-center gap-1.5">
+            <span class="w-5 h-5 rounded bg-blue-100 text-ghn-navy flex items-center justify-center text-[11px]">1</span>
+            Thông Tin Khách Hàng & Hóa Đơn
+          </h4>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Mã Khách Hàng (MaKH) *</label>
+              <input type="text" id="cfg-makh" placeholder="VD: 5552098" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold focus:outline-none focus:border-ghn-orange" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Tên Viết Tắt / Thương Hiệu *</label>
+              <input type="text" id="cfg-short-name" placeholder="VD: Icon Denim" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-ghn-orange" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Mã Số Thuế</label>
+              <input type="text" id="cfg-tax" placeholder="VD: 0318569687" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-ghn-orange" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Tên Công Ty Xuất Hóa Đơn (Trên Bảng Kê)</label>
+              <input type="text" id="cfg-legal-name" placeholder="VD: CONG TY CO PHAN MENHUB RETAIL" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-ghn-orange" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Người Liên Hệ / SĐT</label>
+              <input type="text" id="cfg-contact" placeholder="VD: Chị Đan Thanh" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-ghn-orange" />
+            </div>
+            <div class="sm:col-span-3">
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Địa Chỉ Công Ty</label>
+              <input type="text" id="cfg-address" placeholder="VD: 160 Khuông Việt, Phường Tân Phú, TP Hồ Chí Minh" class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-ghn-orange" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Section 2: Routing Mode & Price Matrix -->
+        <div class="pt-4 border-t border-slate-200">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-ghn-navy flex items-center gap-1.5">
+              <span class="w-5 h-5 rounded bg-blue-100 text-ghn-navy flex items-center justify-center text-[11px]">2</span>
+              Cơ Chế Tra Tuyến & Bảng Đơn Giá Bậc Thang (Chưa VAT)
+            </h4>
+            <div class="flex items-center gap-2">
+              <label class="text-xs font-semibold text-slate-600">Loại bảng giá:</label>
+              <select id="cfg-routing-mode" onchange="onRoutingModeChange()" class="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 font-semibold bg-slate-50 text-slate-800">
+                <option value="zone">Theo Vùng Chuẩn (6 Tuyến: Nội tỉnh → Liên vùng)</option>
+                <option value="direct">Theo Cặp Tỉnh Trực Tiếp (Tuyến A → L như Icon Denim)</option>
+              </select>
+            </div>
+          </div>
+
+          <p id="routing-mode-desc" class="text-xs text-slate-500 mb-3 bg-slate-50 p-2.5 rounded-lg border border-slate-200"></p>
+
+          <!-- Price Matrix Table -->
+          <div class="overflow-x-auto border border-slate-200 rounded-xl">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                <tr>
+                  <th class="py-2.5 px-3">Mã Tuyến</th>
+                  <th class="py-2.5 px-3">Tên / Mô Tả Tuyến</th>
+                  <th class="py-2.5 px-3 text-right">Mức Min ≤ 20kg (đ)</th>
+                  <th class="py-2.5 px-3 text-right">20kg - 100kg (đ/kg)</th>
+                  <th class="py-2.5 px-3 text-right">100kg - &lt;300kg (đ/kg)</th>
+                  <th class="py-2.5 px-3 text-right">≥ 300kg (đ/kg)</th>
+                </tr>
+              </thead>
+              <tbody id="cfg-price-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-1.5">* Công thức tính cước chuẩn: Làm tròn lên từng 1kg (<code>CEILING(KLTinhCuoc/1000, 1)</code>), tối thiểu 20kg tính giá Min; trên 20kg nhân đơn giá theo khung khối lượng tương ứng.</p>
+        </div>
+
+        <!-- Section 3: Surcharge & VSVX Rules -->
+        <div class="pt-4 border-t border-slate-200">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-ghn-navy mb-3 flex items-center gap-1.5">
+            <span class="w-5 h-5 rounded bg-blue-100 text-ghn-navy flex items-center justify-center text-[11px]">3</span>
+            Quy Tắc Phụ Phí (VSVX, Trả Hàng, Khai Giá, VAT)
+          </h4>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <!-- VSVX Box (Highlighted) -->
+            <div class="bg-orange-50/70 border border-orange-200 rounded-xl p-3.5">
+              <div class="flex items-center justify-between mb-1.5">
+                <label class="text-xs font-bold text-ghn-orangeDark flex items-center gap-1">
+                  <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+                  <span>Phụ phí VSVX (%)</span>
+                </label>
+                <span class="text-[10px] bg-orange-200/80 text-orange-900 font-bold px-1.5 py-0.5 rounded">Kiểm tra kỹ</span>
+              </div>
+              <input type="number" step="1" min="0" max="100" id="cfg-vsvx-pct" value="20"
+                     class="w-full border border-orange-300 bg-white rounded-lg px-3 py-1.5 text-sm font-bold text-slate-800 focus:outline-none focus:border-ghn-orange" />
+              <p class="text-[11px] text-slate-600 mt-1.5">Nhập <b>20</b> cho 20% phí giao hàng (khi Đến Quận chứa "Huyện" hoặc "Thị xã"). Nhập <b>0</b> nếu miễn phí VSVX.</p>
+            </div>
+
+            <!-- Return Fee Box -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Phí Trả Hàng (% Phí Giao)</label>
+              <input type="number" step="5" min="0" max="200" id="cfg-return-pct" value="50"
+                     class="w-full border border-slate-300 bg-white rounded-lg px-3 py-1.5 text-sm font-bold text-slate-800 focus:outline-none focus:border-ghn-orange" />
+              <p class="text-[11px] text-slate-500 mt-1.5">Áp dụng khi Trạng thái = <b>"Trả thành công"</b> (VD: Icon Denim 50%, Trạm Vớ 100%).</p>
+            </div>
+
+            <!-- Insurance / Declared Value Box -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Phí Khai Giá (% & Ngưỡng miễn)</label>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <span class="text-[10px] text-slate-500 block">Tỷ lệ (%)</span>
+                  <input type="number" step="0.05" min="0" max="10" id="cfg-ins-pct" value="0.15"
+                         class="w-full border border-slate-300 bg-white rounded-lg px-2 py-1.5 text-sm font-bold text-slate-800" />
+                </div>
+                <div>
+                  <span class="text-[10px] text-slate-500 block">Miễn nếu ≤ (đ)</span>
+                  <input type="number" step="500000" min="0" id="cfg-ins-threshold" value="3000000"
+                         class="w-full border border-slate-300 bg-white rounded-lg px-2 py-1.5 text-sm font-bold text-slate-800" />
+                </div>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-1.5">VD: 0.15% nếu &gt; 3.000.000đ, hoặc 1% với ngưỡng 0đ.</p>
+            </div>
+
+            <!-- VAT Box -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">Thuế Suất VAT (%)</label>
+              <input type="number" step="1" min="0" max="20" id="cfg-vat-pct" value="8"
+                     class="w-full border border-slate-300 bg-white rounded-lg px-3 py-1.5 text-sm font-bold text-slate-800 focus:outline-none focus:border-ghn-orange" />
+              <p class="text-[11px] text-slate-500 mt-1.5">Thuế suất GTGT áp dụng cho dịch vụ vận chuyển (mặc định 8%).</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3">
+        <button onclick="closeCustomerModal()" class="px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 text-slate-700 hover:bg-white">Hủy bỏ</button>
+        <button onclick="saveCustomerConfig()" class="px-5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-ghn-orange hover:bg-ghn-orangeDark text-white shadow-sm flex items-center gap-1.5">
+          <i data-lucide="save" class="w-4 h-4"></i>
+          <span>Lưu Cấu Hình Khách Hàng</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+<script>
+// ============================================================================
+// 1. MASTER GEOGRAPHY, ZONE & ROUTE TABLES (EMBEDDED FROM REAL GHN B2B FILES)
+// ============================================================================
+
+// Standard 70-row Province -> Zone mapping (from Trạm Vớ sheet Zone, includes legacy & merged province names)
+const STANDARD_ZONE_MAP = [
+  ["An Giang", "Vùng 5"], ["Bà Rịa - Vũng Tàu", "Vùng 5"], ["Bạc Liêu", "Vùng 5"],
+  ["Bắc Giang", "Vùng 1"], ["Bắc Kạn", "Vùng 2"], ["Bắc Ninh", "Vùng 1"],
+  ["Bến Tre", "Vùng 5"], ["Bình Định", "Vùng 3"], ["Bình Dương", "Vùng 5"],
+  ["Bình Phước", "Vùng 5"], ["Bình Thuận", "Vùng 4"], ["Cà Mau", "Vùng 5"],
+  ["Cao Bằng", "Vùng 2"], ["Cần Thơ", "Vùng 5"], ["Đà Nẵng", "Đà Nẵng"],
+  ["Đắk Lắk", "Vùng 4"], ["Đắk Nông", "Vùng 4"], ["Điện Biên", "Vùng 2"],
+  ["Đồng Nai", "Vùng 5"], ["Đồng Tháp", "Vùng 5"], ["Gia Lai", "Vùng 4"],
+  ["Hà Giang", "Vùng 2"], ["Hà Nam", "Vùng 1"], ["Hà Nội", "Hà Nội"],
+  ["Hà Tĩnh", "Vùng 2"], ["Hải Dương", "Vùng 1"], ["Hải Phòng", "Vùng 1"],
+  ["Hậu Giang", "Vùng 5"], ["Hòa Bình", "Vùng 2"], ["Hưng Yên", "Vùng 1"],
+  ["Khánh Hòa", "Vùng 4"], ["Kiên Giang", "Vùng 5"], ["Kon Tum", "Vùng 4"],
+  ["Lai Châu", "Vùng 2"], ["Lâm Đồng", "Vùng 4"], ["Lạng Sơn", "Vùng 2"],
+  ["Lào Cai", "Vùng 2"], ["Long An", "Vùng 5"], ["Nam Định", "Vùng 1"],
+  ["Nghệ An", "Vùng 2"], ["Ninh Bình", "Vùng 1"], ["Ninh Thuận", "Vùng 4"],
+  ["Phú Thọ", "Vùng 1"], ["Phú Yên", "Vùng 4"], ["Quảng Bình", "Vùng 3"],
+  ["Quảng Nam", "Vùng 3"], ["Quảng Ngãi", "Vùng 3"], ["Quảng Ninh", "Vùng 1"],
+  ["Quảng Trị", "Vùng 3"], ["Sóc Trăng", "Vùng 5"], ["Sơn La", "Vùng 2"],
+  ["Tây Ninh", "Vùng 5"], ["Thái Bình", "Vùng 1"], ["Thái Nguyên", "Vùng 1"],
+  ["Thanh Hóa", "Vùng 2"], ["Thừa Thiên Huế", "Vùng 3"], ["Huế", "Vùng 3"],
+  ["Tiền Giang", "Vùng 5"], ["Hồ Chí Minh", "Hồ Chí Minh"], ["TP Hồ Chí Minh", "Hồ Chí Minh"],
+  ["Trà Vinh", "Vùng 5"], ["Tuyên Quang", "Vùng 2"], ["Vĩnh Long", "Vùng 5"],
+  ["Vĩnh Phúc", "Vùng 1"], ["Yên Bái", "Vùng 2"]
+];
+
+// Standard 64-pair Zone -> Route Matrix (from Trạm Vớ sheet Route)
+const STANDARD_ZONE_ROUTES = [
+  ["Hà Nội", "Hà Nội", "Nội tỉnh"], ["Hà Nội", "Vùng 1", "Nội vùng 1"], ["Hà Nội", "Vùng 2", "Nội vùng 2"],
+  ["Hà Nội", "Vùng 3", "Cận vùng"], ["Hà Nội", "Đà Nẵng", "Liên vùng đặc biệt"], ["Hà Nội", "Vùng 4", "Liên vùng"],
+  ["Hà Nội", "Vùng 5", "Liên vùng"], ["Hà Nội", "Hồ Chí Minh", "Liên vùng đặc biệt"],
+  ["Vùng 1", "Hà Nội", "Nội vùng 1"], ["Vùng 1", "Vùng 1", "Nội vùng 1"], ["Vùng 1", "Vùng 2", "Nội vùng 2"],
+  ["Vùng 1", "Vùng 3", "Cận vùng"], ["Vùng 1", "Đà Nẵng", "Liên vùng"], ["Vùng 1", "Vùng 4", "Liên vùng"],
+  ["Vùng 1", "Vùng 5", "Liên vùng"], ["Vùng 1", "Hồ Chí Minh", "Liên vùng"],
+  ["Vùng 2", "Hà Nội", "Nội vùng 2"], ["Vùng 2", "Vùng 1", "Nội vùng 2"], ["Vùng 2", "Vùng 2", "Nội vùng 2"],
+  ["Vùng 2", "Vùng 3", "Cận vùng"], ["Vùng 2", "Đà Nẵng", "Liên vùng"], ["Vùng 2", "Vùng 4", "Liên vùng"],
+  ["Vùng 2", "Vùng 5", "Liên vùng"], ["Vùng 2", "Hồ Chí Minh", "Liên vùng"],
+  ["Vùng 3", "Hà Nội", "Cận vùng"], ["Vùng 3", "Vùng 1", "Cận vùng"], ["Vùng 3", "Vùng 2", "Cận vùng"],
+  ["Vùng 3", "Vùng 3", "Nội vùng 1"], ["Vùng 3", "Đà Nẵng", "Nội vùng 1"], ["Vùng 3", "Vùng 4", "Cận vùng"],
+  ["Vùng 3", "Vùng 5", "Liên vùng"], ["Vùng 3", "Hồ Chí Minh", "Liên vùng"],
+  ["Đà Nẵng", "Hà Nội", "Liên vùng đặc biệt"], ["Đà Nẵng", "Vùng 1", "Liên vùng"], ["Đà Nẵng", "Vùng 2", "Liên vùng"],
+  ["Đà Nẵng", "Vùng 3", "Nội vùng 1"], ["Đà Nẵng", "Đà Nẵng", "Nội tỉnh"], ["Đà Nẵng", "Vùng 4", "Cận vùng"],
+  ["Đà Nẵng", "Vùng 5", "Liên vùng"], ["Đà Nẵng", "Hồ Chí Minh", "Liên vùng đặc biệt"],
+  ["Vùng 4", "Hà Nội", "Liên vùng"], ["Vùng 4", "Vùng 1", "Liên vùng"], ["Vùng 4", "Vùng 2", "Liên vùng"],
+  ["Vùng 4", "Vùng 3", "Cận vùng"], ["Vùng 4", "Đà Nẵng", "Cận vùng"], ["Vùng 4", "Vùng 4", "Nội vùng 2"],
+  ["Vùng 4", "Vùng 5", "Cận vùng"], ["Vùng 4", "Hồ Chí Minh", "Cận vùng"],
+  ["Vùng 5", "Hà Nội", "Liên vùng"], ["Vùng 5", "Vùng 1", "Liên vùng"], ["Vùng 5", "Vùng 2", "Liên vùng"],
+  ["Vùng 5", "Vùng 3", "Liên vùng"], ["Vùng 5", "Đà Nẵng", "Liên vùng"], ["Vùng 5", "Vùng 4", "Cận vùng"],
+  ["Vùng 5", "Vùng 5", "Nội vùng 1"], ["Vùng 5", "Hồ Chí Minh", "Nội vùng 1"],
+  ["Hồ Chí Minh", "Hà Nội", "Liên vùng đặc biệt"], ["Hồ Chí Minh", "Vùng 1", "Liên vùng"], ["Hồ Chí Minh", "Vùng 2", "Liên vùng"],
+  ["Hồ Chí Minh", "Vùng 3", "Liên vùng"], ["Hồ Chí Minh", "Đà Nẵng", "Liên vùng đặc biệt"], ["Hồ Chí Minh", "Vùng 4", "Cận vùng"],
+  ["Hồ Chí Minh", "Vùng 5", "Nội vùng 1"], ["Hồ Chí Minh", "Hồ Chí Minh", "Nội tỉnh"]
+];
+
+// Direct 132-pair Province -> Route (A..L) mapping for Icon Denim (Origin HCM & Origin Hà Nội)
+const ICON_DENIM_DIRECT_ROUTES = [
+  // Origin: Hồ Chí Minh (A..F)
+  ["Hồ Chí Minh", "Hồ Chí Minh", "A"],
+  ["Hồ Chí Minh", "Bà Rịa - Vũng Tàu", "B"], ["Hồ Chí Minh", "Bình Dương", "B"], ["Hồ Chí Minh", "Bình Phước", "B"],
+  ["Hồ Chí Minh", "Đồng Nai", "B"], ["Hồ Chí Minh", "Long An", "B"], ["Hồ Chí Minh", "Tây Ninh", "B"],
+  ["Hồ Chí Minh", "Tiền Giang", "B"], ["Hồ Chí Minh", "Bến Tre", "B"], ["Hồ Chí Minh", "Vĩnh Long", "B"],
+  ["Hồ Chí Minh", "Cần Thơ", "B"], ["Hồ Chí Minh", "Đồng Tháp", "B"], ["Hồ Chí Minh", "An Giang", "B"],
+  ["Hồ Chí Minh", "Hậu Giang", "B"], ["Hồ Chí Minh", "Trà Vinh", "B"], ["Hồ Chí Minh", "Sóc Trăng", "B"],
+  ["Hồ Chí Minh", "Kiên Giang", "B"], ["Hồ Chí Minh", "Bạc Liêu", "B"], ["Hồ Chí Minh", "Cà Mau", "B"],
+  ["Hồ Chí Minh", "Bình Thuận", "C"], ["Hồ Chí Minh", "Ninh Thuận", "C"], ["Hồ Chí Minh", "Khánh Hòa", "C"],
+  ["Hồ Chí Minh", "Phú Yên", "C"], ["Hồ Chí Minh", "Lâm Đồng", "C"], ["Hồ Chí Minh", "Đắk Nông", "C"],
+  ["Hồ Chí Minh", "Đắk Lắk", "C"], ["Hồ Chí Minh", "Gia Lai", "C"], ["Hồ Chí Minh", "Kon Tum", "C"],
+  ["Hồ Chí Minh", "Bình Định", "D"], ["Hồ Chí Minh", "Quảng Ngãi", "D"], ["Hồ Chí Minh", "Quảng Nam", "D"],
+  ["Hồ Chí Minh", "Đà Nẵng", "D"], ["Hồ Chí Minh", "Thừa Thiên Huế", "D"], ["Hồ Chí Minh", "Huế", "D"],
+  ["Hồ Chí Minh", "Quảng Trị", "D"], ["Hồ Chí Minh", "Quảng Bình", "D"],
+  ["Hồ Chí Minh", "Hà Nội", "E"], ["Hồ Chí Minh", "Hải Phòng", "E"], ["Hồ Chí Minh", "Bắc Ninh", "E"],
+  ["Hồ Chí Minh", "Hải Dương", "E"], ["Hồ Chí Minh", "Hưng Yên", "E"], ["Hồ Chí Minh", "Vĩnh Phúc", "E"],
+  ["Hồ Chí Minh", "Hà Nam", "E"], ["Hồ Chí Minh", "Nam Định", "E"], ["Hồ Chí Minh", "Thái Bình", "E"],
+  ["Hồ Chí Minh", "Ninh Bình", "E"], ["Hồ Chí Minh", "Quảng Ninh", "E"], ["Hồ Chí Minh", "Bắc Giang", "E"],
+  ["Hồ Chí Minh", "Thái Nguyên", "E"], ["Hồ Chí Minh", "Phú Thọ", "E"],
+  ["Hồ Chí Minh", "Hà Tĩnh", "F"], ["Hồ Chí Minh", "Nghệ An", "F"], ["Hồ Chí Minh", "Thanh Hóa", "F"],
+  ["Hồ Chí Minh", "Hòa Bình", "F"], ["Hồ Chí Minh", "Sơn La", "F"], ["Hồ Chí Minh", "Điện Biên", "F"],
+  ["Hồ Chí Minh", "Lai Châu", "F"], ["Hồ Chí Minh", "Lào Cai", "F"], ["Hồ Chí Minh", "Yên Bái", "F"],
+  ["Hồ Chí Minh", "Hà Giang", "F"], ["Hồ Chí Minh", "Tuyên Quang", "F"], ["Hồ Chí Minh", "Bắc Kạn", "F"],
+  ["Hồ Chí Minh", "Cao Bằng", "F"], ["Hồ Chí Minh", "Lạng Sơn", "F"],
+
+  // Origin: Hà Nội (G..L)
+  ["Hà Nội", "Hà Nội", "G"],
+  ["Hà Nội", "Bắc Ninh", "H"], ["Hà Nội", "Hưng Yên", "H"], ["Hà Nội", "Hải Dương", "H"],
+  ["Hà Nội", "Hải Phòng", "H"], ["Hà Nội", "Vĩnh Phúc", "H"], ["Hà Nội", "Hà Nam", "H"],
+  ["Hà Nội", "Nam Định", "H"], ["Hà Nội", "Thái Bình", "H"], ["Hà Nội", "Ninh Bình", "H"],
+  ["Hà Nội", "Phú Thọ", "H"], ["Hà Nội", "Bắc Giang", "H"], ["Hà Nội", "Thái Nguyên", "H"],
+  ["Hà Nội", "Quảng Ninh", "H"], ["Hà Nội", "Hòa Bình", "H"],
+  ["Hà Nội", "Thanh Hóa", "I"], ["Hà Nội", "Nghệ An", "I"], ["Hà Nội", "Hà Tĩnh", "I"],
+  ["Hà Nội", "Tuyên Quang", "I"], ["Hà Nội", "Yên Bái", "I"], ["Hà Nội", "Lào Cai", "I"],
+  ["Hà Nội", "Bắc Kạn", "I"], ["Hà Nội", "Lạng Sơn", "I"], ["Hà Nội", "Cao Bằng", "I"],
+  ["Hà Nội", "Hà Giang", "I"], ["Hà Nội", "Sơn La", "I"], ["Hà Nội", "Điện Biên", "I"],
+  ["Hà Nội", "Lai Châu", "I"],
+  ["Hà Nội", "Quảng Bình", "J"], ["Hà Nội", "Quảng Trị", "J"], ["Hà Nội", "Thừa Thiên Huế", "J"],
+  ["Hà Nội", "Huế", "J"], ["Hà Nội", "Đà Nẵng", "J"], ["Hà Nội", "Quảng Nam", "J"],
+  ["Hà Nội", "Quảng Ngãi", "J"], ["Hà Nội", "Bình Định", "J"],
+  ["Hà Nội", "Hồ Chí Minh", "K"], ["Hà Nội", "Bình Dương", "K"], ["Hà Nội", "Đồng Nai", "K"],
+  ["Hà Nội", "Bà Rịa - Vũng Tàu", "K"], ["Hà Nội", "Long An", "K"], ["Hà Nội", "Tây Ninh", "K"],
+  ["Hà Nội", "Bình Phước", "K"],
+  ["Hà Nội", "Phú Yên", "L"], ["Hà Nội", "Khánh Hòa", "L"], ["Hà Nội", "Ninh Thuận", "L"],
+  ["Hà Nội", "Bình Thuận", "L"], ["Hà Nội", "Kon Tum", "L"], ["Hà Nội", "Gia Lai", "L"],
+  ["Hà Nội", "Đắk Lắk", "L"], ["Hà Nội", "Đắk Nông", "L"], ["Hà Nội", "Lâm Đồng", "L"],
+  ["Hà Nội", "Tiền Giang", "L"], ["Hà Nội", "Bến Tre", "L"], ["Hà Nội", "Vĩnh Long", "L"],
+  ["Hà Nội", "Trà Vinh", "L"], ["Hà Nội", "Đồng Tháp", "L"], ["Hà Nội", "Cần Thơ", "L"],
+  ["Hà Nội", "Hậu Giang", "L"], ["Hà Nội", "An Giang", "L"], ["Hà Nội", "Kiên Giang", "L"],
+  ["Hà Nội", "Sóc Trăng", "L"], ["Hà Nội", "Bạc Liêu", "L"], ["Hà Nội", "Cà Mau", "L"]
+];
+
+// Default Pre-seeded Customer Configs
+const DEFAULT_CUSTOMERS = {
+  "5552098": {
+    maKH: "5552098",
+    shortName: "Icon Denim",
+    legalName: "CONG TY CO PHAN MENHUB RETAIL",
+    address: "160 Khuông Việt, Phường Tân Phú, TP Hồ Chí Minh",
+    taxCode: "0318569687",
+    contact: "Chị Đan Thanh",
+    routingMode: "direct",
+    prices: [
+      { code: "A", name: "Nội tỉnh HCM", min20: 68000, t20_100: 3145, t100_300: 2890, t300: 2635 },
+      { code: "B", name: "HCM đi Miền Đông & Miền Tây", min20: 76500, t20_100: 3825, t100_300: 3400, t300: 2975 },
+      { code: "C", name: "HCM đi Nam Trung Bộ & Tây Nguyên", min20: 85000, t20_100: 4675, t100_300: 3825, t300: 2975 },
+      { code: "D", name: "HCM đi Trung Trung Bộ (Đà Nẵng, Huế...)", min20: 102000, t20_100: 5525, t100_300: 4845, t300: 4420 },
+      { code: "E", name: "HCM đi Hà Nội & Đồng Bằng Sông Hồng", min20: 102000, t20_100: 5610, t100_300: 5100, t300: 4165 },
+      { code: "F", name: "HCM đi Bắc Trung Bộ & Miền Núi Phía Bắc", min20: 110500, t20_100: 6800, t100_300: 5950, t300: 4675 },
+      { code: "G", name: "Nội tỉnh Hà Nội", min20: 68000, t20_100: 3145, t100_300: 2890, t300: 2635 },
+      { code: "H", name: "HN đi Đồng Bằng Sông Hồng & Lân Cận", min20: 76500, t20_100: 3825, t100_300: 3400, t300: 2975 },
+      { code: "I", name: "HN đi Bắc Trung Bộ & Tây Bắc/Đông Bắc", min20: 85000, t20_100: 4675, t100_300: 3825, t300: 2975 },
+      { code: "J", name: "HN đi Trung Trung Bộ (Đà Nẵng, Huế...)", min20: 102000, t20_100: 5525, t100_300: 4845, t300: 4420 },
+      { code: "K", name: "HN đi TP.HCM & Đông Nam Bộ", min20: 102000, t20_100: 5610, t100_300: 5100, t300: 4165 },
+      { code: "L", name: "HN đi Miền Tây, Tây Nguyên & Nam Trung Bộ", min20: 110500, t20_100: 6800, t100_300: 5950, t300: 4675 }
+    ],
+    directRoutes: ICON_DENIM_DIRECT_ROUTES,
+    zoneMap: STANDARD_ZONE_MAP,
+    zoneRoutes: STANDARD_ZONE_ROUTES,
+    surcharges: {
+      vsvxPct: 20,         // 20% Phí giao hàng nếu DenQuan chứa Huyện hoặc Thị xã
+      returnPct: 50,       // 50% Phí giao hàng nếu TrangThai === "Trả thành công"
+      insPct: 0.15,        // 0.15% Giá trị khai giá
+      insThreshold: 3000000, // Miễn nếu <= 3,000,000đ
+      vatPct: 8
+    }
+  },
+  "5325560": {
+    maKH: "5325560",
+    shortName: "Trạm Vớ",
+    legalName: "CONG TY TNHH SAN XUAT THUONG MAI TRAM VO",
+    address: "D2/59B Đường Tân Long, Ấp 4, Xã Tân Nhựt, TP Hồ Chí Minh",
+    taxCode: "0318814850",
+    contact: "",
+    routingMode: "zone",
+    prices: [
+      { code: "Nội tỉnh", name: "Nội tỉnh (HCM / HN / ĐN)", min20: 80000, t20_100: 3700, t100_300: 3400, t300: 3100 },
+      { code: "Nội vùng 1", name: "Nội vùng 1 (Cùng vùng / Tỉnh giáp trung tâm)", min20: 90000, t20_100: 4500, t100_300: 4000, t300: 3500 },
+      { code: "Nội vùng 2", name: "Nội vùng 2 (Cùng vùng mở rộng)", min20: 100000, t20_100: 5500, t100_300: 4500, t300: 3500 },
+      { code: "Cận vùng", name: "Cận vùng (Giữa các vùng lân cận)", min20: 120000, t20_100: 6500, t100_300: 5700, t300: 5200 },
+      { code: "Liên vùng đặc biệt", name: "Liên vùng đặc biệt (HCM ↔ HN ↔ ĐN)", min20: 120000, t20_100: 6600, t100_300: 6000, t300: 4900 },
+      { code: "Liên vùng", name: "Liên vùng (Bắc ↔ Trung ↔ Nam)", min20: 130000, t20_100: 8000, t100_300: 7000, t300: 5500 }
+    ],
+    directRoutes: ICON_DENIM_DIRECT_ROUTES,
+    zoneMap: STANDARD_ZONE_MAP,
+    zoneRoutes: STANDARD_ZONE_ROUTES,
+    surcharges: {
+      vsvxPct: 20,         // 20% Phí giao hàng nếu DenQuan chứa Huyện hoặc Thị xã
+      returnPct: 100,      // 100% Phí giao hàng nếu TrangThai === "Trả thành công"
+      insPct: 1,           // 1% Giá trị khai giá (mọi đơn có khai giá > 0)
+      insThreshold: 0,
+      vatPct: 8
+    }
+  }
+};
+
+// ============================================================================
+// 2. APPLICATION STATE & STORAGE
+// ============================================================================
+const STORAGE_KEY = "ghn_b2b_customer_configs_v1";
+let customerConfigs = loadCustomerConfigs();
+let currentWorkbook = null;
+let currentRawRows = [];
+let currentFileName = "";
+let currentReconciledOrders = [];
+let currentFilter = "all";
+let editingCustomerKey = null;
+
+function loadCustomerConfigs() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
+        return parsed;
+      }
+    }
+  } catch (e) {
+    console.warn("Lỗi đọc localStorage:", e);
+  }
+  return JSON.parse(JSON.stringify(DEFAULT_CUSTOMERS));
+}
+
+function persistCustomerConfigs() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(customerConfigs));
+    updateCustomerCountBadge();
+  } catch (e) {
+    showToast("Không thể lưu vào localStorage trình duyệt.", "error");
+  }
+}
+
+function updateCustomerCountBadge() {
+  const badge = document.getElementById("customer-count-badge");
+  if (badge) badge.textContent = Object.keys(customerConfigs).length;
+}
+
+// ============================================================================
+// 3. FORMATTING & DATE HELPERS
+// ============================================================================
+function formatVND(num) {
+  const val = Math.round(Number(num) || 0);
+  return val.toLocaleString("vi-VN") + " đ";
+}
+
+function formatNum(num) {
+  const val = Math.round(Number(num) || 0);
+  return val.toLocaleString("vi-VN");
+}
+
+function normalizeProvince(name) {
+  if (!name) return "";
+  let s = String(name).trim();
+  // Clean common prefixes if any
+  s = s.replace(/^(Thành phố|TP\.|TP|Tỉnh)\s+/i, "").trim();
+  if (s.toLowerCase() === "hcm" || s.toLowerCase() === "tp.hcm" || s.toLowerCase() === "tp hồ chí minh") {
+    return "Hồ Chí Minh";
+  }
+  if (s.toLowerCase() === "thừa thiên - huế" || s.toLowerCase() === "thừa thiên huế") {
+    return "Thừa Thiên Huế";
+  }
+  return s;
+}
+
+// Convert Excel serial date OR DD-MM-YYYY string to clean DD/MM/YYYY string and Excel serial
+function parseFlexibleDate(val) {
+  if (val === null || val === undefined || val === "") {
+    return { text: "", excelSerial: null };
+  }
+  if (typeof val === "number" && val > 20000 && val < 90000) {
+    // Excel serial date (1900 epoch)
+    const utcDays = Math.floor(val - 25569);
+    const d = new Date(utcDays * 86400 * 1000);
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const yyyy = d.getUTCFullYear();
+    return { text: `${dd}/${mm}/${yyyy}`, excelSerial: val };
+  }
+  const str = String(val).trim();
+  // Match DD-MM-YYYY or DD/MM/YYYY
+  const m = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (m) {
+    const dd = m[1].padStart(2, "0");
+    const mm = m[2].padStart(2, "0");
+    const yyyy = m[3];
+    // Compute Excel serial
+    const dt = Date.UTC(Number(yyyy), Number(mm) - 1, Number(dd));
+    const serial = Math.round(dt / 86400000) + 25569;
+    return { text: `${dd}/${mm}/${yyyy}`, excelSerial: serial };
+  }
+  return { text: str, excelSerial: null };
+}
+
+function showToast(message, type = "info") {
+  const container = document.getElementById("toast-container");
+  const colors = {
+    success: "bg-emerald-900 text-white border-emerald-700",
+    error: "bg-rose-900 text-white border-rose-700",
+    warning: "bg-amber-900 text-white border-amber-700",
+    info: "bg-slate-900 text-white border-slate-700"
+  };
+  const icons = {
+    success: "check-circle-2",
+    error: "alert-octagon",
+    warning: "alert-triangle",
+    info: "info"
+  };
+  const el = document.createElement("div");
+  el.className = `${colors[type] || colors.info} border px-4 py-3 rounded-xl shadow-lg text-xs font-medium flex items-center gap-2.5 transition-all`;
+  el.innerHTML = `<i data-lucide="${icons[type] || 'info'}" class="w-4 h-4 shrink-0"></i><span>${message}</span>`;
+  container.appendChild(el);
+  lucide.createIcons();
+  setTimeout(() => {
+    el.style.opacity = "0";
+    setTimeout(() => el.remove(), 300);
+  }, 4200);
+}
+
+// ============================================================================
+// 4. CORE PRICING & SURCHARGE ENGINE (MATCHES EXCEL FORMULAS 100%)
+// ============================================================================
+function calculateOrderCharges(row, cfg) {
+  const tuTinh = normalizeProvince(row.TuTinh);
+  const denTinh = normalizeProvince(row.DenTinh);
+  const denQuan = String(row.DenQuan || "").trim();
+  const trangThai = String(row.TrangThai || "").trim();
+  const klTinhCuoc = Number(row.KLTinhCuoc) || 0;
+  const giaTriKhaiGia = Number(row.GiaTriKhaiGia) || 0;
+
+  let vungDi = "";
+  let vungDen = "";
+  let routeCode = "";
+
+  // 1. Determine Route
+  if (cfg.routingMode === "direct") {
+    const found = (cfg.directRoutes || []).find(
+      r => normalizeProvince(r[0]) === tuTinh && normalizeProvince(r[1]) === denTinh
+    );
+    routeCode = found ? found[2] : (tuTinh === denTinh ? (cfg.prices[0]?.code || "A") : "KHÔNG TÌM THẤY TUYẾN");
+  } else {
+    // Zone-based routing
+    const z1 = (cfg.zoneMap || STANDARD_ZONE_MAP).find(z => normalizeProvince(z[0]) === tuTinh);
+    const z2 = (cfg.zoneMap || STANDARD_ZONE_MAP).find(z => normalizeProvince(z[0]) === denTinh);
+    vungDi = z1 ? z1[1] : tuTinh;
+    vungDen = z2 ? z2[1] : denTinh;
+    const rt = (cfg.zoneRoutes || STANDARD_ZONE_ROUTES).find(r => r[0] === vungDi && r[1] === vungDen);
+    routeCode = rt ? rt[2] : "Liên vùng";
+  }
+
+  // 2. Lookup Price Tier & Calculate Phí Giao Hàng
+  // Excel formula: CEILING(KLTinhCuoc / 1000, 1) -> minimum 20kg
+  const billedKg = Math.ceil(klTinhCuoc / 1000);
+  const tier = (cfg.prices || []).find(p => String(p.code).trim() === String(routeCode).trim());
+  let phiGiaoHang = 0;
+
+  if (tier && billedKg > 0) {
+    if (billedKg <= 20) {
+      phiGiaoHang = Number(tier.min20) || 0;
+    } else if (billedKg <= 100) {
+      phiGiaoHang = billedKg * (Number(tier.t20_100) || 0);
+    } else if (billedKg < 300) {
+      phiGiaoHang = billedKg * (Number(tier.t100_300) || 0);
+    } else {
+      phiGiaoHang = billedKg * (Number(tier.t300) || 0);
+    }
+  }
+
+  // 3. Phí Trả Hàng (% of Phí Giao Hàng when TrangThai === "Trả thành công")
+  const returnPct = Number(cfg.surcharges?.returnPct) || 0;
+  const phiTraHang = (trangThai === "Trả thành công")
+    ? Math.round(phiGiaoHang * (returnPct / 100))
+    : 0;
+
+  // 4. Phí VSVX (% of Phí Giao Hàng when DenQuan contains "Huyện" or "Thị xã")
+  const vsvxPct = Number(cfg.surcharges?.vsvxPct) || 0;
+  const isVSVX = /huyện|thị xã/i.test(denQuan);
+  const phiVSVX = (vsvxPct > 0 && isVSVX)
+    ? Math.round(phiGiaoHang * (vsvxPct / 100))
+    : 0;
+
+  // 5. Phí DV Khai Giá (% of GiaTriKhaiGia if > insThreshold)
+  const insPct = Number(cfg.surcharges?.insPct) || 0;
+  const insThreshold = Number(cfg.surcharges?.insThreshold) || 0;
+  const phiKhaiGia = (insPct > 0 && giaTriKhaiGia > insThreshold)
+    ? Math.round(giaTriKhaiGia * (insPct / 100))
+    : 0;
+
+  // 6. Pass-through Raw Fees (Cols R..AD on BK except calculated ones)
+  const phiGT1P = Number(row.PhiGT1P) || 0;
+  const phiGiaoLai = Number(row.PhiGiaoLai) || 0;
+  const phiDropOff = Number(row.PhiDropOffStation) || 0;
+  const phiPickUp = Number(row.PhiPickUpStation) || 0;
+  const phiThuHo = Number(row.PhiThuHo) || 0;
+  const phiThuHoiCT = Number(row.PhiThuHoiChungTu) || 0;
+  const phiDongKiem = Number(row.PhiDongKiem) || 0;
+  const khuyenMai = Number(row.KhuyenMai) || 0;
+  const mienCuoc = Number(row.MienCuoc) || 0;
+
+  const phiKhacRaw = phiGT1P + phiGiaoLai + phiDropOff + phiPickUp + phiThuHo + phiThuHoiCT + phiDongKiem - khuyenMai - mienCuoc;
+
+  // 7. Total Order Charge on BK (before VAT)
+  const tongCuocBK = Math.round(phiGiaoHang + phiTraHang + phiVSVX + phiKhaiGia + phiKhacRaw);
+  const tongCuocRaw = Math.round(Number(row.TongCuoc) || 0);
+  const chenhLech = tongCuocBK - tongCuocRaw;
+
+  return {
+    vungDi,
+    vungDen,
+    routeCode,
+    billedKg,
+    phiGiaoHang: Math.round(phiGiaoHang),
+    phiTraHang,
+    phiVSVX,
+    isVSVX,
+    phiKhaiGia,
+    phiKhacRaw,
+    tongCuocBK,
+    tongCuocRaw,
+    chenhLech
+  };
+}
+
+// ============================================================================
+// 5. TAB 1: RAW FILE UPLOAD, PARSING & RECONCILIATION
+// ============================================================================
+function switchMainTab(tab) {
+  const recView = document.getElementById("view-reconcile");
+  const tarView = document.getElementById("view-tariffs");
+  const navRec = document.getElementById("nav-reconcile");
+  const navTar = document.getElementById("nav-tariffs");
+
+  if (tab === "reconcile") {
+    recView.classList.remove("hidden");
+    tarView.classList.add("hidden");
+    navRec.className = "flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-ghn-orange text-white shadow";
+    navTar.className = "flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition-all";
+  } else {
+    recView.classList.add("hidden");
+    tarView.classList.remove("hidden");
+    navTar.className = "flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-ghn-orange text-white shadow";
+    navRec.className = "flex items-center gap-2 px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition-all";
+    renderCustomerCards();
+  }
+  lucide.createIcons();
+}
+
+// Drag and drop handlers
+const dropzone = document.getElementById("dropzone");
+if (dropzone) {
+  dropzone.addEventListener("dragover", e => {
+    e.preventDefault();
+    dropzone.classList.add("border-ghn-orange", "bg-orange-50");
+  });
+  dropzone.addEventListener("dragleave", () => {
+    dropzone.classList.remove("border-ghn-orange", "bg-orange-50");
+  });
+  dropzone.addEventListener("drop", e => {
+    e.preventDefault();
+    dropzone.classList.remove("border-ghn-orange", "bg-orange-50");
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      processRawFile(e.dataTransfer.files[0]);
+    }
+  });
+}
+
+function handleRawFileUpload(event) {
+  const file = event.target.files[0];
+  if (file) processRawFile(file);
+  event.target.value = "";
+}
+
+function processRawFile(file) {
+  currentFileName = file.name;
+  const statusEl = document.getElementById("raw-file-status");
+  statusEl.innerHTML = `<span class="text-ghn-orange font-semibold flex items-center gap-1.5"><i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>Đang đọc file ${file.name}...</span>`;
+  lucide.createIcons();
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      currentWorkbook = XLSX.read(data, { type: "array" });
+
+      // Populate sheet dropdown if multiple sheets
+      const sheetSelect = document.getElementById("raw-sheet-select");
+      const sheetWrap = document.getElementById("sheet-selector-wrap");
+      sheetSelect.innerHTML = "";
+      currentWorkbook.SheetNames.forEach(name => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        sheetSelect.appendChild(opt);
+      });
+
+      // Auto-pick sheet that contains MaKH or DATA BI
+      let preferredSheet = currentWorkbook.SheetNames.find(n => /data|raw|sheet1/i.test(n)) || currentWorkbook.SheetNames[0];
+      for (const sName of currentWorkbook.SheetNames) {
+        const preview = XLSX.utils.sheet_to_json(currentWorkbook.Sheets[sName], { header: 1, range: 0 });
+        if (preview.slice(0, 5).some(row => Array.isArray(row) && row.includes("MaKH"))) {
+          preferredSheet = sName;
+          break;
+        }
+      }
+      sheetSelect.value = preferredSheet;
+
+      if (currentWorkbook.SheetNames.length > 1) {
+        sheetWrap.classList.remove("hidden");
+        sheetWrap.classList.add("flex");
+      } else {
+        sheetWrap.classList.add("hidden");
+      }
+
+      parseSelectedRawSheet();
+      showToast(`Đã đọc thành công file ${file.name} (${currentRawRows.length.toLocaleString("vi-VN")} dòng)`, "success");
+    } catch (err) {
+      console.error(err);
+      statusEl.innerHTML = `<span class="text-rose-600 font-semibold">Lỗi đọc file: ${err.message}</span>`;
+      showToast("Không thể đọc file Excel/XLSB. Vui lòng kiểm tra định dạng.", "error");
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function onRawSheetChange() {
+  parseSelectedRawSheet();
+}
+
+function parseSelectedRawSheet() {
+  if (!currentWorkbook) return;
+  const sheetName = document.getElementById("raw-sheet-select").value;
+  const ws = currentWorkbook.Sheets[sheetName];
+
+  // Detect header row (row 0 in raw files, or row 1 if exported from DATA BI with title row)
+  const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+  let headerRowIdx = 0;
+  for (let i = 0; i < Math.min(10, aoa.length); i++) {
+    if (Array.isArray(aoa[i]) && aoa[i].includes("MaKH") && aoa[i].includes("MaDH")) {
+      headerRowIdx = i;
+      break;
+    }
+  }
+
+  const rows = XLSX.utils.sheet_to_json(ws, { range: headerRowIdx, defval: "" });
+  // Filter valid rows having MaKH or MaDH
+  currentRawRows = rows.filter(r => r.MaKH !== "" && r.MaKH !== undefined && r.MaDH !== "");
+
+  // Update file status bar
+  document.getElementById("raw-file-status").innerHTML = `
+    <span class="flex items-center gap-1.5 text-emerald-700 font-semibold">
+      <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+      <span>${currentFileName}</span>
+    </span>
+    <span class="bg-slate-100 text-slate-700 font-semibold px-2 py-0.5 rounded-md">${currentRawRows.length.toLocaleString("vi-VN")} đơn hàng</span>
+  `;
+  lucide.createIcons();
+
+  populateMaKHDropdown();
+}
+
+function populateMaKHDropdown() {
+  const select = document.getElementById("selected-makh");
+  const counts = {};
+  const names = {};
+
+  currentRawRows.forEach(r => {
+    const id = String(r.MaKH).trim();
+    if (!id) return;
+    counts[id] = (counts[id] || 0) + 1;
+    if (!names[id] && r.TenKH) names[id] = String(r.TenKH).trim();
+  });
+
+  const ids = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  select.innerHTML = "";
+
+  if (ids.length === 0) {
+    select.innerHTML = `<option value="">-- Không tìm thấy cột MaKH trong dữ liệu --</option>`;
+    return;
+  }
+
+  let configuredFoundCount = 0;
+  ids.forEach(id => {
+    const cfg = customerConfigs[id];
+    if (cfg) configuredFoundCount++;
+    const labelName = cfg ? cfg.shortName : (names[id] || "Khách hàng mới");
+    const statusTag = cfg ? "✓ Đã có bảng giá" : "⚠ Chưa có bảng giá";
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = `${id} — ${labelName} (${counts[id].toLocaleString("vi-VN")} đơn) [${statusTag}]`;
+    select.appendChild(opt);
+  });
+
+  // Auto-detect period from ThangDoiSoat or ExportDate
+  const sampleRow = currentRawRows[0];
+  if (sampleRow) {
+    const dObj = parseFlexibleDate(sampleRow.ThangDoiSoat || sampleRow.ExportDate);
+    const m = dObj.text.match(/\d{2}\/(\d{2})\/(\d{4})/);
+    if (m) {
+      document.getElementById("period-label").value = `THÁNG ${m[1]}-${m[2]}`;
+    }
+  }
+
+  // Enable batch export if at least 1 configured customer exists
+  const batchBtn = document.getElementById("btn-batch-export");
+  batchBtn.disabled = configuredFoundCount === 0;
+
+  runReconciliation();
+}
+
+function runReconciliation() {
+  const maKH = document.getElementById("selected-makh").value;
+  const alertDiv = document.getElementById("makh-config-alert");
+  const summaryStrip = document.getElementById("customer-summary-strip");
+  const exportBtn = document.getElementById("btn-export-excel");
+  const previewBar = document.getElementById("export-preview-bar");
+
+  if (!maKH || currentRawRows.length === 0) {
+    currentReconciledOrders = [];
+    renderKPIs(null);
+    renderOrdersTable();
+    exportBtn.disabled = true;
+    previewBar.classList.add("hidden");
+    return;
+  }
+
+  // Filter strictly by MaKH (NO TrangThai filtering as requested by user #1)
+  const customerRows = currentRawRows.filter(r => String(r.MaKH).trim() === maKH);
+  const cfg = customerConfigs[maKH];
+
+  if (!cfg) {
+    const rawName = customerRows[0]?.TenKH || "";
+    alertDiv.classList.remove("hidden");
+    alertDiv.innerHTML = `
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+        <span class="text-amber-800">Mã KH <b>${maKH} (${rawName})</b> chưa có bảng giá cấu hình.</span>
+        <button onclick="quickCreateCustomerFromRaw('${maKH}', '${String(rawName).replace(/'/g, "\\'")}')"
+                class="bg-ghn-orange text-white font-bold px-2.5 py-1 rounded-lg hover:bg-ghn-orangeDark shrink-0">
+          + Cấu hình ngay
+        </button>
+      </div>
+    `;
+    summaryStrip.innerHTML = `<div class="col-span-3 text-amber-700 font-medium">Chưa có thông tin pháp lý & bảng giá cho mã ${maKH}. Nhấn "+ Cấu hình ngay" để thiết lập.</div>`;
+    exportBtn.disabled = true;
+    previewBar.classList.add("hidden");
+    currentReconciledOrders = [];
+    renderKPIs(null);
+    renderOrdersTable();
+    return;
+  }
+
+  alertDiv.classList.add("hidden");
+  exportBtn.disabled = false;
+  previewBar.classList.remove("hidden");
+  updateExportPreviewName();
+
+  // Populate customer summary strip
+  summaryStrip.innerHTML = `
+    <div>
+      <span class="text-slate-400 block text-[11px]">Pháp nhân xuất HĐ:</span>
+      <span class="font-bold text-slate-800">${cfg.legalName || cfg.shortName}</span>
+      <span class="text-slate-500 block text-[11px]">MST: ${cfg.taxCode || "—"}</span>
+    </div>
+    <div>
+      <span class="text-slate-400 block text-[11px]">Cơ chế tính tuyến:</span>
+      <span class="font-semibold text-ghn-navy">${cfg.routingMode === "zone" ? "Theo Vùng (6 tuyến chuẩn)" : "Theo Cặp Tỉnh Trực Tiếp (A → L)"}</span>
+      <span class="text-slate-500 block text-[11px]">VAT áp dụng: <b>${cfg.surcharges.vatPct}%</b></span>
+    </div>
+    <div>
+      <span class="text-slate-400 block text-[11px]">Quy tắc phụ phí:</span>
+      <span class="font-semibold text-slate-700">VSVX: <b class="text-ghn-orange">${cfg.surcharges.vsvxPct}%</b> | Trả hàng: <b>${cfg.surcharges.returnPct}%</b></span>
+      <span class="text-slate-500 block text-[11px]">Khai giá: <b>${cfg.surcharges.insPct}%</b> (miễn ≤ ${formatNum(cfg.surcharges.insThreshold)}đ)</span>
+    </div>
+  `;
+
+  // Reconcile each order
+  currentReconciledOrders = customerRows.map((raw, idx) => {
+    const calc = calculateOrderCharges(raw, cfg);
+    return {
+      stt: idx + 1,
+      raw,
+      calc
+    };
+  });
+
+  renderKPIs(cfg);
+  renderOrdersTable();
+}
+
+function renderKPIs(cfg) {
+  if (!cfg || currentReconciledOrders.length === 0) {
+    document.getElementById("kpi-orders").textContent = "0";
+    document.getElementById("kpi-weight").textContent = "Tổng KL: 0 kg";
+    document.getElementById("kpi-calc-total").textContent = "0 đ";
+    document.getElementById("kpi-raw-total").textContent = "0 đ";
+    document.getElementById("kpi-diff-total").textContent = "0 đ";
+    document.getElementById("kpi-diff-count").textContent = "0 đơn lệch cước";
+    document.getElementById("kpi-vat-total").textContent = "0 đ";
+    document.getElementById("kpi-grand-total").textContent = "0 đ";
+    return;
+  }
+
+  let totalWeightKg = 0;
+  let totalCalc = 0;
+  let totalRaw = 0;
+  let diffOrders = 0;
+
+  currentReconciledOrders.forEach(item => {
+    totalWeightKg += item.calc.billedKg;
+    totalCalc += item.calc.tongCuocBK;
+    totalRaw += item.calc.tongCuocRaw;
+    if (Math.abs(item.calc.chenhLech) >= 1) diffOrders++;
+  });
+
+  const diffTotal = totalCalc - totalRaw;
+  const vatPct = Number(cfg.surcharges.vatPct) || 8;
+  const vatAmount = Math.round(totalCalc * (vatPct / 100));
+  const grandTotal = totalCalc + vatAmount;
+
+  document.getElementById("kpi-orders").textContent = currentReconciledOrders.length.toLocaleString("vi-VN");
+  document.getElementById("kpi-weight").textContent = `Tổng KL tính cước: ${totalWeightKg.toLocaleString("vi-VN")} kg`;
+  document.getElementById("kpi-calc-total").textContent = formatVND(totalCalc);
+  document.getElementById("kpi-raw-total").textContent = formatVND(totalRaw);
+
+  const diffEl = document.getElementById("kpi-diff-total");
+  diffEl.textContent = (diffTotal > 0 ? "+" : "") + formatVND(diffTotal);
+  diffEl.className = `text-lg sm:text-xl font-extrabold ${diffTotal === 0 ? "text-emerald-600" : (diffTotal > 0 ? "text-amber-600" : "text-rose-600")}`;
+
+  document.getElementById("kpi-diff-count").textContent = `${diffOrders.toLocaleString("vi-VN")} đơn có chênh lệch`;
+  document.getElementById("kpi-vat-label").textContent = `Thuế VAT (${vatPct}%)`;
+  document.getElementById("kpi-vat-total").textContent = formatVND(vatAmount);
+  document.getElementById("kpi-grand-total").textContent = formatVND(grandTotal);
+}
+
+function setOrderFilter(filterType) {
+  currentFilter = filterType;
+  ["all", "diff", "return", "surcharge"].forEach(f => {
+    const btn = document.getElementById(`filter-${f}`);
+    if (f === filterType) {
+      btn.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white transition-all";
+    } else {
+      btn.className = "px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all";
+    }
+  });
+  renderOrdersTable();
+}
+
+function renderOrdersTable() {
+  const tbody = document.getElementById("orders-tbody");
+  const query = (document.getElementById("order-search").value || "").trim().toLowerCase();
+
+  // Update filter counts
+  const cntAll = currentReconciledOrders.length;
+  const cntDiff = currentReconciledOrders.filter(x => Math.abs(x.calc.chenhLech) >= 1).length;
+  const cntReturn = currentReconciledOrders.filter(x => String(x.raw.TrangThai).trim() === "Trả thành công").length;
+  const cntSurcharge = currentReconciledOrders.filter(x => x.calc.phiVSVX > 0 || x.calc.phiKhaiGia > 0).length;
+
+  document.getElementById("cnt-all").textContent = cntAll;
+  document.getElementById("cnt-diff").textContent = cntDiff;
+  document.getElementById("cnt-return").textContent = cntReturn;
+  document.getElementById("cnt-surcharge").textContent = cntSurcharge;
+
+  if (cntAll === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="16" class="py-16 text-center text-slate-400">
+          <div class="flex flex-col items-center gap-2">
+            <i data-lucide="inbox" class="w-10 h-10 text-slate-300"></i>
+            <p class="text-sm font-medium text-slate-500">Không có đơn hàng để hiển thị</p>
+          </div>
+        </td>
+      </tr>`;
+    lucide.createIcons();
+    return;
+  }
+
+  let filtered = currentReconciledOrders;
+  if (currentFilter === "diff") {
+    filtered = filtered.filter(x => Math.abs(x.calc.chenhLech) >= 1);
+  } else if (currentFilter === "return") {
+    filtered = filtered.filter(x => String(x.raw.TrangThai).trim() === "Trả thành công");
+  } else if (currentFilter === "surcharge") {
+    filtered = filtered.filter(x => x.calc.phiVSVX > 0 || x.calc.phiKhaiGia > 0);
+  }
+
+  if (query) {
+    filtered = filtered.filter(x =>
+      String(x.raw.MaDH || "").toLowerCase().includes(query) ||
+      String(x.raw.MaDHShop || "").toLowerCase().includes(query) ||
+      String(x.raw.TuTinh || "").toLowerCase().includes(query) ||
+      String(x.raw.DenTinh || "").toLowerCase().includes(query) ||
+      String(x.calc.routeCode || "").toLowerCase().includes(query)
+    );
+  }
+
+  // Render up to 300 rows in DOM for ultra-fast UI, while Excel export outputs 100% rows
+  const displaySlice = filtered.slice(0, 300);
+  let html = displaySlice.map(item => {
+    const r = item.raw;
+    const c = item.calc;
+    const dateStr = parseFlexibleDate(r.LoadDate).text;
+    const isReturn = String(r.TrangThai).trim() === "Trả thành công";
+    const statusBadge = isReturn
+      ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-700 whitespace-nowrap">Trả thành công</span>`
+      : `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700 whitespace-nowrap">${r.TrangThai || "Giao thành công"}</span>`;
+
+    const diffClass = Math.abs(c.chenhLech) < 1
+      ? "text-slate-400"
+      : (c.chenhLech > 0 ? "text-amber-600 font-bold" : "text-rose-600 font-bold");
+
+    return `
+      <tr class="hover:bg-slate-50/90 transition-colors">
+        <td class="py-2.5 px-3 text-slate-500">${item.stt}</td>
+        <td class="py-2.5 px-3 font-bold text-slate-800 whitespace-nowrap">${r.MaDH}</td>
+        <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">${r.MaDHShop || ""}</td>
+        <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">${dateStr}</td>
+        <td class="py-2.5 px-3">${statusBadge}</td>
+        <td class="py-2.5 px-3 whitespace-nowrap">
+          <span class="font-medium text-slate-700">${normalizeProvince(r.TuTinh)}</span>
+          <span class="text-slate-400 mx-1">→</span>
+          <span class="font-medium text-slate-700">${normalizeProvince(r.DenTinh)}</span>
+          ${c.isVSVX ? `<span class="ml-1 text-[10px] bg-orange-100 text-orange-700 px-1.5 py-0.2 rounded font-semibold" title="${r.DenQuan}">VSVX</span>` : ""}
+        </td>
+        <td class="py-2.5 px-3 whitespace-nowrap">
+          <span class="px-2 py-0.5 rounded bg-blue-50 text-ghn-navy font-bold">${c.routeCode}</span>
+        </td>
+        <td class="py-2.5 px-3 text-right font-medium text-slate-700">${formatNum(r.KLTinhCuoc)}</td>
+        <td class="py-2.5 px-3 text-right font-semibold text-slate-800">${formatNum(c.phiGiaoHang)}</td>
+        <td class="py-2.5 px-3 text-right ${c.phiTraHang > 0 ? 'text-rose-600 font-semibold' : 'text-slate-400'}">${formatNum(c.phiTraHang)}</td>
+        <td class="py-2.5 px-3 text-right ${c.phiVSVX > 0 ? 'text-ghn-orange font-semibold' : 'text-slate-400'}">${formatNum(c.phiVSVX)}</td>
+        <td class="py-2.5 px-3 text-right ${c.phiKhaiGia > 0 ? 'text-indigo-600 font-semibold' : 'text-slate-400'}">${formatNum(c.phiKhaiGia)}</td>
+        <td class="py-2.5 px-3 text-right text-slate-600">${formatNum(c.phiKhacRaw)}</td>
+        <td class="py-2.5 px-3 text-right font-extrabold text-slate-900 bg-orange-50/40">${formatNum(c.tongCuocBK)}</td>
+        <td class="py-2.5 px-3 text-right text-slate-500">${formatNum(c.tongCuocRaw)}</td>
+        <td class="py-2.5 px-3 text-right ${diffClass}">${c.chenhLech > 0 ? '+' : ''}${formatNum(c.chenhLech)}</td>
+      </tr>
+    `;
+  }).join("");
+
+  if (filtered.length > 300) {
+    html += `
+      <tr>
+        <td colspan="16" class="py-3 px-4 text-center text-xs text-slate-500 bg-slate-50 font-medium">
+          Đang hiển thị 300 / ${filtered.length.toLocaleString("vi-VN")} đơn hàng trên giao diện. File Excel xuất ra sẽ bao gồm đầy đủ 100% (${filtered.length.toLocaleString("vi-VN")} đơn).
+        </td>
+      </tr>`;
+  }
+
+  tbody.innerHTML = html;
+}
+
+// ============================================================================
+// 6. EXCEL STATEMENT GENERATOR (.XLSX WITH BK, DATA BI, PRICE, ROUTE, ZONE)
+// ============================================================================
+function buildExportFilename(cfg) {
+  const period = (document.getElementById("period-label").value || "THÁNG 11-2026").trim();
+  // Try extract month & year to match "5552098 - Icon Denim_Bảng tính_Tháng 11_Năm 2026.xlsx"
+  const m = period.match(/(\d{1,2})\s*[-/]\s*(\d{4})/);
+  if (m) {
+    return `${cfg.maKH} - ${cfg.shortName}_Bảng tính_Tháng ${m[1]}_Năm ${m[2]}.xlsx`;
+  }
+  const safePeriod = period.replace(/[\\/:*?"<>|]/g, "_");
+  return `${cfg.maKH} - ${cfg.shortName}_Bảng tính_${safePeriod}.xlsx`;
+}
+
+function updateExportPreviewName() {
+  const maKH = document.getElementById("selected-makh").value;
+  const cfg = customerConfigs[maKH];
+  if (!cfg) return;
+  document.getElementById("export-filename-text").textContent = buildExportFilename(cfg);
+  document.getElementById("zone-sheet-hint").innerHTML = cfg.routingMode === "zone" ? ", <b>Zone</b>" : "";
+}
+
+function generateWorkbookForCustomer(maKH) {
+  const cfg = customerConfigs[maKH];
+  if (!cfg) throw new Error(`Không tìm thấy cấu hình cho Mã KH ${maKH}`);
+
+  const customerRows = currentRawRows.filter(r => String(r.MaKH).trim() === maKH);
+  if (customerRows.length === 0) throw new Error(`Không có đơn hàng nào cho Mã KH ${maKH}`);
+
+  const wb = XLSX.utils.book_new();
+  const isZone = cfg.routingMode === "zone";
+  const periodTitle = (document.getElementById("period-label").value || "THÁNG 11-2026").trim().toUpperCase();
+  const vatRate = (Number(cfg.surcharges.vatPct) || 8) / 100;
+
+  // --------------------------------------------------------------------------
+  // SHEET 1: BK (BẢNG KÊ CHÍNH GỬI KHÁCH HÀNG)
+  // --------------------------------------------------------------------------
+  const bkAOA = [];
+  // Rows 1..14 (0-indexed 0..13)
+  bkAOA[0] = ["Công Ty Cổ Phần Dịch Vụ Giao Hàng Nhanh"];
+  bkAOA[1] = ["405/15 Xô Viết Nghệ Tĩnh, Phường Thạnh Mỹ Tây, Thành phố Hồ Chí Minh, Việt Nam"];
+  bkAOA[2] = ["Hotline: 1900 636677 - Website: ghn.vn"];
+  bkAOA[3] = [];
+  bkAOA[4] = ["", "", "", "", "", "", "", "", "", "", "", "", "BẢNG KÊ CƯỚC DỊCH VỤ"];
+  bkAOA[5] = [];
+  bkAOA[6] = ["", "Tên Khách Hàng:", cfg.legalName || cfg.shortName, "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "Tổng Đơn"];
+  bkAOA[7] = ["", "Địa Chỉ:", cfg.address || "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "Cước"];
+  bkAOA[8] = ["", "Mã Số Thuế:", cfg.taxCode || "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", `VAT (${cfg.surcharges.vatPct}%)`];
+  bkAOA[9] = ["", "Người Liên Lạc:", cfg.contact || "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "Tổng Cước"];
+  bkAOA[10] = ["", "", "", "", "", "", "", "", "", "", "", "", periodTitle];
+  bkAOA[11] = [];
+  bkAOA[12] = [];
+
+  // Row 14 (0-indexed 13): Table Header (A..AH = 34 columns)
+  bkAOA[13] = [
+    "STT", "Mã ĐH", "Mã ĐH Shop", "Tình Trạng Đơn Hàng", "Ngày Tạo Đơn", "Ngày Giao Thành Công",
+    "Tên Người Nhận", "Số Điện Thoại", "Địa Chỉ Nhận Hàng", "Phường/Xã", "Quận/Huyện", "Tỉnh/Thành",
+    "Gói Dịch Vụ", "Trọng Lượng", "Giá Trị Khai Giá", "Tiền Thu Hộ", "Tiền Thu Hộ Thực Nhận",
+    "Phí Giao Hàng", "Phí Thu Hộ", "Phí DV Khai Giá", "Phí Giao Lại", "Phí Trả Hàng",
+    "Phí Giao Hàng 1 Phần", "Phí Đổi Địa Chỉ Giao", "Phí Đổi Địa Chỉ Trả",
+    "Phí Gửi Hàng Tại Bưu Cục", "Phí Lấy Hàng Tại Bưu Cục", "Phí Đồng Kiểm",
+    "Phí Thu Hồi Chứng Từ", "Phí Vùng Sâu Vùng Xa", "Khuyến Mãi", "Tổng Cước",
+    "Từ Tỉnh", "Đến Tỉnh"
+  ];
+
+  let sumSubtotalBK = 0;
+
+  customerRows.forEach((raw, idx) => {
+    const calc = calculateOrderCharges(raw, cfg);
+    sumSubtotalBK += calc.tongCuocBK;
+    const rBi = idx + 3; // Row index in DATA BI (1-based: row 1 title, row 2 header, row 3+ data)
+    const rBk = idx + 15; // Row index in BK (1-based: row 15+ data)
+
+    // Note on DATA BI calculated columns:
+    // If direct: AP = Tuyến, AQ = Phí Giao hàng, AR = Phí Trả hàng, AS = Phí VSVX, AT = Phí DV Khai Giá
+    // If zone:   AP = Vùng đi, AQ = Vùng đến, AR = Tuyến, AS = Phí Giao hàng, AT = Phí Trả hàng, AU = Phí VSVX, AV = Phí DV Khai Giá
+    const colPhiGiao = isZone ? `AS${rBi}` : `AQ${rBi}`;
+    const colPhiTra  = isZone ? `AT${rBi}` : `AR${rBi}`;
+    const colPhiVSVX = isZone ? `AU${rBi}` : `AS${rBi}`;
+    const colPhiKG   = isZone ? `AV${rBi}` : `AT${rBi}`;
+
+    const loadDateObj = parseFlexibleDate(raw.LoadDate);
+
+    bkAOA[rBk - 1] = [
+      idx + 1,                                                    // A: STT
+      String(raw.MaDH || ""),                                     // B: Mã ĐH
+      String(raw.MaDHShop || ""),                                 // C: Mã ĐH Shop
+      String(raw.TrangThai || ""),                                // D: Tình Trạng
+      loadDateObj.text,                                           // E: Ngày Tạo Đơn
+      "",                                                         // F: Ngày Giao Thành Công
+      "",                                                         // G: Tên Người Nhận
+      "",                                                         // H: SĐT
+      "",                                                         // I: Địa Chỉ Nhận Hàng
+      "",                                                         // J: Phường/Xã
+      String(raw.DenQuan || ""),                                  // K: Quận/Huyện
+      normalizeProvince(raw.DenTinh),                             // L: Tỉnh/Thành
+      String(raw.GoiCuoc || ""),                                  // M: Gói Dịch Vụ
+      Number(raw.KLTinhCuoc) || 0,                                // N: Trọng Lượng
+      Number(raw.GiaTriKhaiGia) || 0,                             // O: Giá Trị Khai Giá
+      Number(raw.CODAmount) || 0,                                 // P: Tiền Thu Hộ
+      Number(raw.CODAmount) || 0,                                 // Q: Tiền Thu Hộ Thực Nhận
+      { t: "n", v: calc.phiGiaoHang, f: `'DATA BI'!${colPhiGiao}` }, // R: Phí Giao Hàng
+      Number(raw.PhiThuHo) || 0,                                  // S: Phí Thu Hộ
+      { t: "n", v: calc.phiKhaiGia, f: `'DATA BI'!${colPhiKG}` },    // T: Phí DV Khai Giá
+      Number(raw.PhiGiaoLai) || 0,                                // U: Phí Giao Lại
+      { t: "n", v: calc.phiTraHang, f: `'DATA BI'!${colPhiTra}` },   // V: Phí Trả Hàng
+      Number(raw.PhiGT1P) || 0,                                   // W: Phí Giao Hàng 1 Phần
+      Number(raw.PhiDoiDiaChiGiao) || 0,                          // X: Phí Đổi Địa Chỉ Giao
+      Number(raw.PhiDoiDiaChiTra) || 0,                           // Y: Phí Đổi Địa Chỉ Trả
+      Number(raw.PhiDropOffStation) || 0,                         // Z: Phí Gửi Hàng Tại Bưu Cục
+      Number(raw.PhiPickUpStation) || 0,                          // AA: Phí Lấy Hàng Tại Bưu Cục
+      Number(raw.PhiDongKiem) || 0,                               // AB: Phí Đồng Kiểm
+      Number(raw.PhiThuHoiChungTu) || 0,                          // AC: Phí Thu Hồi Chứng Từ
+      { t: "n", v: calc.phiVSVX, f: `'DATA BI'!${colPhiVSVX}` },     // AD: Phí Vùng Sâu Vùng Xa
+      -(Number(raw.KhuyenMai) || 0) - (Number(raw.MienCuoc) || 0),// AE: Khuyến Mãi
+      { t: "n", v: calc.tongCuocBK, f: `SUM(R${rBk}:AE${rBk})` }, // AF: Tổng Cước
+      normalizeProvince(raw.TuTinh),                              // AG: Từ Tỉnh
+      normalizeProvince(raw.DenTinh)                              // AH: Đến Tỉnh
+    ];
+  });
+
+  const lastRowBK = 14 + customerRows.length;
+  const vatVal = Math.round(sumSubtotalBK * vatRate);
+  const grandTotalVal = sumSubtotalBK + vatVal;
+
+  // Populate Summary Block Cells in AF7:AF10 (0-indexed: row 6..9, col 31)
+  bkAOA[6][31] = { t: "n", v: customerRows.length, f: `COUNTA(B15:B${lastRowBK})` };
+  bkAOA[7][31] = { t: "n", v: sumSubtotalBK, f: `SUM(AF15:AF${lastRowBK})` };
+  bkAOA[8][31] = { t: "n", v: vatVal, f: `ROUND(AF8*${vatRate},0)` };
+  bkAOA[9][31] = { t: "n", v: grandTotalVal, f: `AF8+AF9` };
+
+  const wsBK = XLSX.utils.aoa_to_sheet(bkAOA);
+  wsBK["!merges"] = [
+    { s: { r: 4, c: 12 }, e: { r: 4, c: 18 } },
+    { s: { r: 10, c: 12 }, e: { r: 10, c: 18 } }
+  ];
+  wsBK["!cols"] = [
+    { wch: 6 }, { wch: 14 }, { wch: 16 }, { wch: 18 }, { wch: 14 }, { wch: 14 },
+    { wch: 16 }, { wch: 14 }, { wch: 22 }, { wch: 14 }, { wch: 24 }, { wch: 16 },
+    { wch: 22 }, { wch: 12 }, { wch: 15 }, { wch: 14 }, { wch: 14 },
+    { wch: 15 }, { wch: 12 }, { wch: 15 }, { wch: 12 }, { wch: 14 },
+    { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 },
+    { wch: 12 }, { wch: 14 }, { wch: 15 }, { wch: 12 }, { wch: 16 },
+    { wch: 16 }, { wch: 16 }
+  ];
+  XLSX.utils.book_append_sheet(wb, wsBK, "BK");
+
+  // --------------------------------------------------------------------------
+  // SHEET 2: DATA BI (RAW DATA A:AO + LIVE FORMULAS AP..AT/AV, NO PHÍ XẾP TÀI)
+  // --------------------------------------------------------------------------
+  const rawCols = [
+    "ExportDate", "LoadDate", "MaKH", "TenKH", "MaDH", "MaDHShop", "TuQuan", "DenQuan",
+    "TrangThai", "GoiCuoc", "TLThucTe", "KLQuyDoi", "KLTinhCuoc", "CODAmount",
+    "GiaTriKhaiGia", "PhiDVKhiaGia", "PhiGiaoHang", "PhiGT1P", "PhiTraHang",
+    "PhiGiaoLai", "PhiDropOffStation", "PhiPickUpStation", "PhiThuHo",
+    "PhiThuHoiChungTu", "PhiDongKiem", "PhiDoiDiaChiGiao", "PhiDoiDiaChiTra",
+    "KhuyenMai", "MienCuoc", "LiDoMienCuoc", "TongCuoc", "LoaiDonHang", "Tuyen",
+    "TuTinh", "DenTinh", "LoaiDichVu", "so_kien", "total_quantity",
+    "Goi_dich_vu", "MaShop", "ThangDoiSoat"
+  ];
+
+  const calcHeaders = isZone
+    ? ["Vùng đi", "Vùng đến", "Tuyến", "Phí Giao hàng", "Phí Trả hàng", "Phí VSVX", "Phí DV Khai Giá"]
+    : ["Tuyến", "Phí Giao hàng", "Phí Trả hàng", "Phí VSVX", "Phí DV Khai Giá"];
+
+  const biAOA = [
+    [`DỮ LIỆU ĐỐI SOÁT CHI TIẾT - ${cfg.shortName.toUpperCase()} (${cfg.maKH}) - ${periodTitle}`],
+    [...rawCols, ...calcHeaders]
+  ];
+
+  const vsvxFactor = (Number(cfg.surcharges.vsvxPct) || 0) / 100;
+  const returnFactor = (Number(cfg.surcharges.returnPct) || 0) / 100;
+  const insFactor = (Number(cfg.surcharges.insPct) || 0) / 100;
+  const insThresh = Number(cfg.surcharges.insThreshold) || 0;
+  const priceLastRow = 1 + cfg.prices.length;
+  const routeLastRow = 1 + (isZone ? (cfg.zoneRoutes || STANDARD_ZONE_ROUTES).length : (cfg.directRoutes || ICON_DENIM_DIRECT_ROUTES).length);
+  const zoneLastRow = 1 + (cfg.zoneMap || STANDARD_ZONE_MAP).length;
+
+  customerRows.forEach((raw, idx) => {
+    const rIdx = idx + 3; // 1-based row in DATA BI
+    const calc = calculateOrderCharges(raw, cfg);
+
+    // Map raw columns A..AO (note: handle both PhiDVKhiaGia & PhiDVKhaiGia spelling in raw files)
+    const baseValues = rawCols.map(col => {
+      if (col === "PhiDVKhiaGia") {
+        return raw.PhiDVKhiaGia !== undefined ? raw.PhiDVKhiaGia : (raw.PhiDVKhaiGia ?? 0);
+      }
+      if (col === "ExportDate" || col === "LoadDate" || col === "ThangDoiSoat") {
+        return parseFlexibleDate(raw[col]).text;
+      }
+      return raw[col] !== undefined ? raw[col] : "";
+    });
+
+    // Build Excel formulas for calculated columns
+    // Col M = KLTinhCuoc, Col O = GiaTriKhaiGia, Col H = DenQuan, Col I = TrangThai, Col AH = TuTinh, Col AI = DenTinh
+    const buildShippingFormula = (routeCell) =>
+      `IFERROR(IFS(CEILING(M${rIdx}/1000,1)<=20,INDEX(Price!$C$2:$C$${priceLastRow},MATCH(${routeCell},Price!$A$2:$A$${priceLastRow},0)),CEILING(M${rIdx}/1000,1)<=100,CEILING(M${rIdx}/1000,1)*INDEX(Price!$D$2:$D$${priceLastRow},MATCH(${routeCell},Price!$A$2:$A$${priceLastRow},0)),CEILING(M${rIdx}/1000,1)<300,CEILING(M${rIdx}/1000,1)*INDEX(Price!$E$2:$E$${priceLastRow},MATCH(${routeCell},Price!$A$2:$A$${priceLastRow},0)),CEILING(M${rIdx}/1000,1)>=300,CEILING(M${rIdx}/1000,1)*INDEX(Price!$F$2:$F$${priceLastRow},MATCH(${routeCell},Price!$A$2:$A$${priceLastRow},0))),0)`;
+
+    const buildReturnFormula = (shipCell) =>
+      `IF(I${rIdx}="Trả thành công",ROUND(${shipCell}*${returnFactor},0),0)`;
+
+    const buildVsvxFormula = (shipCell) =>
+      `IF(OR(ISNUMBER(SEARCH("Huyện",H${rIdx})),ISNUMBER(SEARCH("Thị xã",H${rIdx}))),ROUND(${shipCell}*${vsvxFactor},0),0)`;
+
+    const buildInsFormula = () =>
+      `IF(O${rIdx}>${insThresh},ROUND(O${rIdx}*${insFactor},0),0)`;
+
+    let extraCells = [];
+    if (isZone) {
+      // AP: Vùng đi, AQ: Vùng đến, AR: Tuyến, AS: Phí Giao hàng, AT: Phí Trả hàng, AU: Phí VSVX, AV: Phí DV Khai Giá
+      const fVungDi  = `IFERROR(INDEX(Zone!$B$2:$B$${zoneLastRow},MATCH(AH${rIdx},Zone!$A$2:$A$${zoneLastRow},0)),AH${rIdx})`;
+      const fVungDen = `IFERROR(INDEX(Zone!$B$2:$B$${zoneLastRow},MATCH(AI${rIdx},Zone!$A$2:$A$${zoneLastRow},0)),AI${rIdx})`;
+      const fRoute   = `IFERROR(INDEX(Route!$C$2:$C$${routeLastRow},MATCH(AP${rIdx}&"|"&AQ${rIdx},INDEX(Route!$A$2:$A$${routeLastRow}&"|"&Route!$B$2:$B$${routeLastRow},0),0)),"Liên vùng")`;
+      extraCells = [
+        { t: "s", v: calc.vungDi, f: fVungDi },
+        { t: "s", v: calc.vungDen, f: fVungDen },
+        { t: "s", v: calc.routeCode, f: fRoute },
+        { t: "n", v: calc.phiGiaoHang, f: buildShippingFormula(`AR${rIdx}`) },
+        { t: "n", v: calc.phiTraHang, f: buildReturnFormula(`AS${rIdx}`) },
+        { t: "n", v: calc.phiVSVX, f: buildVsvxFormula(`AS${rIdx}`) },
+        { t: "n", v: calc.phiKhaiGia, f: buildInsFormula() }
+      ];
+    } else {
+      // AP: Tuyến, AQ: Phí Giao hàng, AR: Phí Trả hàng, AS: Phí VSVX, AT: Phí DV Khai Giá
+      const fRoute = `IFERROR(INDEX(Route!$C$2:$C$${routeLastRow},MATCH(AH${rIdx}&"|"&AI${rIdx},INDEX(Route!$A$2:$A$${routeLastRow}&"|"&Route!$B$2:$B$${routeLastRow},0),0)),"")`;
+      extraCells = [
+        { t: "s", v: calc.routeCode, f: fRoute },
+        { t: "n", v: calc.phiGiaoHang, f: buildShippingFormula(`AP${rIdx}`) },
+        { t: "n", v: calc.phiTraHang, f: buildReturnFormula(`AQ${rIdx}`) },
+        { t: "n", v: calc.phiVSVX, f: buildVsvxFormula(`AQ${rIdx}`) },
+        { t: "n", v: calc.phiKhaiGia, f: buildInsFormula() }
+      ];
+    }
+
+    biAOA.push([...baseValues, ...extraCells]);
+  });
+
+  const wsBI = XLSX.utils.aoa_to_sheet(biAOA);
+  XLSX.utils.book_append_sheet(wb, wsBI, "DATA BI");
+
+  // --------------------------------------------------------------------------
+  // SHEET 3: Price
+  // --------------------------------------------------------------------------
+  const priceAOA = [
+    ["Tuyến", "Mô tả tuyến", "Min 20kg", "20kg - 100kg", "100kg - <300kg", "Trên 300kg"],
+    ...cfg.prices.map(p => [p.code, p.name || "", Number(p.min20), Number(p.t20_100), Number(p.t100_300), Number(p.t300)])
+  ];
+  const wsPrice = XLSX.utils.aoa_to_sheet(priceAOA);
+  wsPrice["!cols"] = [{ wch: 20 }, { wch: 36 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsPrice, "Price");
+
+  // --------------------------------------------------------------------------
+  // SHEET 4: Route
+  // --------------------------------------------------------------------------
+  const routeList = isZone ? (cfg.zoneRoutes || STANDARD_ZONE_ROUTES) : (cfg.directRoutes || ICON_DENIM_DIRECT_ROUTES);
+  const routeAOA = [
+    isZone ? ["Vùng đi", "Vùng đến", "Tuyến"] : ["Từ Tỉnh", "Đến Tỉnh", "Tuyến"],
+    ...routeList
+  ];
+  const wsRoute = XLSX.utils.aoa_to_sheet(routeAOA);
+  wsRoute["!cols"] = [{ wch: 22 }, { wch: 22 }, { wch: 22 }];
+  XLSX.utils.book_append_sheet(wb, wsRoute, "Route");
+
+  // --------------------------------------------------------------------------
+  // SHEET 5: Zone (Only for Zone-based tariffs like Trạm Vớ)
+  // --------------------------------------------------------------------------
+  if (isZone) {
+    const zoneAOA = [
+      ["Tỉnh", "Vùng"],
+      ...(cfg.zoneMap || STANDARD_ZONE_MAP)
+    ];
+    const wsZone = XLSX.utils.aoa_to_sheet(zoneAOA);
+    wsZone["!cols"] = [{ wch: 24 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, wsZone, "Zone");
+  }
+
+  return {
+    workbook: wb,
+    filename: buildExportFilename(cfg)
+  };
+}
+
+function exportStatementExcel() {
+  const maKH = document.getElementById("selected-makh").value;
+  if (!maKH || !customerConfigs[maKH]) {
+    showToast("Vui lòng chọn khách hàng đã có cấu hình bảng giá.", "warning");
+    return;
+  }
+  try {
+    const { workbook, filename } = generateWorkbookForCustomer(maKH);
+    XLSX.writeFile(workbook, filename);
+    showToast(`Đã xuất file bảng kê: ${filename}`, "success");
+  } catch (err) {
+    console.error(err);
+    showToast(`Lỗi xuất Excel: ${err.message}`, "error");
+  }
+}
+
+function exportAllConfiguredCustomers() {
+  const maKHsInRaw = [...new Set(currentRawRows.map(r => String(r.MaKH).trim()))];
+  const configuredIds = maKHsInRaw.filter(id => Boolean(customerConfigs[id]));
+
+  if (configuredIds.length === 0) {
+    showToast("Không có khách hàng nào đã cấu hình trong file Raw hiện tại.", "warning");
+    return;
+  }
+
+  let count = 0;
+  configuredIds.forEach((id, i) => {
+    setTimeout(() => {
+      try {
+        const { workbook, filename } = generateWorkbookForCustomer(id);
+        XLSX.writeFile(workbook, filename);
+        count++;
+        if (count === configuredIds.length) {
+          showToast(`Hoàn tất xuất hàng loạt ${count} file bảng kê Excel!`, "success");
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    }, i * 350);
+  });
+}
+
+// ============================================================================
+// 7. DEMO DATA GENERATOR (SO USER CAN TEST IMMEDIATELY WITHOUT FILE)
+// ============================================================================
+function loadDemoRawData() {
+  currentFileName = "Demo_Raw_B2B_Thang_11_2026.xlsb";
+  currentWorkbook = null;
+  document.getElementById("sheet-selector-wrap").classList.add("hidden");
+
+  currentRawRows = [
+    // Icon Denim (5552098) orders
+    { ExportDate: "26-11-2026", LoadDate: "28-10-2026", MaKH: 5552098, TenKH: "Icon Denim", MaDH: "GYMWCFFX", MaDHShop: "1004167177", TuQuan: "Quận Cầu Giấy - Hà Nội", DenQuan: "Quận Hai Bà Trưng - Hà Nội", TrangThai: "Giao thành công", GoiCuoc: "Chuyển Phát Truyền Thống", TLThucTe: 77000, KLQuyDoi: 3200, KLTinhCuoc: 77000, CODAmount: 0, GiaTriKhaiGia: 80951000, PhiDVKhiaGia: 110387, PhiGiaoHang: 247265, PhiGT1P: 0, PhiTraHang: 0, PhiGiaoLai: 0, PhiDropOffStation: 0, PhiPickUpStation: 0, PhiThuHo: 0, PhiThuHoiChungTu: 0, PhiDongKiem: 0, PhiDoiDiaChiGiao: 0, PhiDoiDiaChiTra: 0, KhuyenMai: 0, MienCuoc: 0, TongCuoc: 357652, LoaiDonHang: "Pick-up", Tuyen: "NoiTinh", TuTinh: "Hà Nội", DenTinh: "Hà Nội", ThangDoiSoat: "01-10-2026" },
+    { ExportDate: "26-11-2026", LoadDate: "29-10-2026", MaKH: 5552098, TenKH: "Icon Denim", MaDH: "GYMWCFFH", MaDHShop: "1004167181", TuQuan: "Quận Cầu Giấy - Hà Nội", DenQuan: "Quận Hải Châu - Đà Nẵng", TrangThai: "Giao thành công", GoiCuoc: "Chuyển Phát Truyền Thống", TLThucTe: 64000, KLQuyDoi: 3200, KLTinhCuoc: 64000, CODAmount: 0, GiaTriKhaiGia: 67539000, PhiDVKhiaGia: 92098, PhiGiaoHang: 345100, PhiGT1P: 0, PhiTraHang: 0, PhiGiaoLai: 0, PhiDropOffStation: 0, PhiPickUpStation: 0, PhiThuHo: 0, PhiThuHoiChungTu: 0, PhiDongKiem: 0, PhiDoiDiaChiGiao: 0, PhiDoiDiaChiTra: 0, KhuyenMai: 0, MienCuoc: 0, TongCuoc: 437198, LoaiDonHang: "Pick-up", Tuyen: "LienVung*", TuTinh: "Hà Nội", DenTinh: "Đà Nẵng", ThangDoiSoat: "01-10-2026" },
+    { ExportDate: "26-11-2026", LoadDate: "30-10-2026", MaKH: 5552098, TenKH: "Icon Denim", MaDH: "GYM8921A", MaDHShop: "1004168899", TuQuan: "Quận Tân Phú - Hồ Chí Minh", DenQuan: "Huyện Củ Chi - Hồ Chí Minh", TrangThai: "Giao thành công", GoiCuoc: "Chuyển Phát Truyền Thống", TLThucTe: 25000, KLQuyDoi: 20000, KLTinhCuoc: 25000, CODAmount: 1500000, GiaTriKhaiGia: 2500000, PhiDVKhiaGia: 0, PhiGiaoHang: 78625, PhiGT1P: 0, PhiTraHang: 0, PhiGiaoLai: 0, PhiDropOffStation: 0, PhiPickUpStation: 0, PhiThuHo: 0, PhiThuHoiChungTu: 0, PhiDongKiem: 0, PhiDoiDiaChiGiao: 0, PhiDoiDiaChiTra: 0, KhuyenMai: 0, MienCuoc: 0, TongCuoc: 94350, LoaiDonHang: "Pick-up", Tuyen: "NoiTinh", TuTinh: "Hồ Chí Minh", DenTinh: "Hồ Chí Minh", ThangDoiSoat: "01-10-2026" },
+    { ExportDate: "26-11-2026", LoadDate: "31-10-2026", MaKH: 5552098, TenKH: "Icon Denim", MaDH: "GYM9902R", MaDHShop: "1004169012", TuQuan: "Quận Tân Phú - Hồ Chí Minh", DenQuan: "Quận Hoàn Kiếm - Hà Nội", TrangThai: "Trả thành công", GoiCuoc: "Chuyển Phát Truyền Thống", TLThucTe: 30000, KLQuyDoi: 30000, KLTinhCuoc: 30000, CODAmount: 0, GiaTriKhaiGia: 0, PhiDVKhiaGia: 0, PhiGiaoHang: 168300, PhiGT1P: 0, PhiTraHang: 84150, PhiGiaoLai: 0, PhiDropOffStation: 0, PhiPickUpStation: 0, PhiThuHo: 0, PhiThuHoiChungTu: 0, PhiDongKiem: 0, PhiDoiDiaChiGiao: 0, PhiDoiDiaChiTra: 0, KhuyenMai: 0, MienCuoc: 0, TongCuoc: 252450, LoaiDonHang: "Pick-up", Tuyen: "LienVung*", TuTinh: "Hồ Chí Minh", DenTinh: "Hà Nội", ThangDoiSoat: "01-10-2026" },
+
+    // Trạm Vớ (5325560) orders
+    { ExportDate: "26-11-2026", LoadDate: "02-11-2026", MaKH: 5325560, TenKH: "Trạm Vớ", MaDH: "GYE4P4KU", MaDHShop: "TV-2026-001", TuQuan: "Huyện Bình Chánh - Hồ Chí Minh", DenQuan: "Huyện Nhà Bè - Hồ Chí Minh", TrangThai: "Giao thành công", GoiCuoc: "Chuyển Phát Truyền Thống", TLThucTe: 18000, KLQuyDoi: 15000, KLTinhCuoc: 18000, CODAmount: 0, GiaTriKhaiGia: 5000000, PhiDVKhiaGia: 50000, PhiGiaoHang: 80000, PhiGT1P: 0, PhiTraHang: 0, PhiGiaoLai: 0, PhiDropOffStation: 0, PhiPickUpStation: 0, PhiThuHo: 0, PhiThuHoiChungTu: 10000, PhiDongKiem: 0, PhiDoiDiaChiGiao: 0, PhiDoiDiaChiTra: 0, KhuyenMai: 0, MienCuoc: 0, TongCuoc: 156000, LoaiDonHang: "Pick-up", Tuyen: "NoiTinh", TuTinh: "Hồ Chí Minh", DenTinh: "Hồ Chí Minh", ThangDoiSoat: "01-11-2026" },
+    { ExportDate: "26-11-2026", LoadDate: "05-11-2026", MaKH: 5325560, TenKH: "Trạm Vớ", MaDH: "GYE4P99M", MaDHShop: "TV-2026-002", TuQuan: "Huyện Bình Chánh - Hồ Chí Minh", DenQuan: "Quận Thanh Xuân - Hà Nội", TrangThai: "Giao thành công", GoiCuoc: "Chuyển Phát Truyền Thống", TLThucTe: 45000, KLQuyDoi: 40000, KLTinhCuoc: 45000, CODAmount: 0, GiaTriKhaiGia: 12000000, PhiDVKhiaGia: 120000, PhiGiaoHang: 297000, PhiGT1P: 0, PhiTraHang: 0, PhiGiaoLai: 0, PhiDropOffStation: 0, PhiPickUpStation: 0, PhiThuHo: 0, PhiThuHoiChungTu: 0, PhiDongKiem: 0, PhiDoiDiaChiGiao: 0, PhiDoiDiaChiTra: 0, KhuyenMai: 0, MienCuoc: 0, TongCuoc: 417000, LoaiDonHang: "Pick-up", Tuyen: "LienVung*", TuTinh: "Hồ Chí Minh", DenTinh: "Hà Nội", ThangDoiSoat: "01-11-2026" },
+    { ExportDate: "26-11-2026", LoadDate: "08-11-2026", MaKH: 5325560, TenKH: "Trạm Vớ", MaDH: "GYE5K11T", MaDHShop: "TV-2026-003", TuQuan: "Huyện Bình Chánh - Hồ Chí Minh", DenQuan: "Thị xã Bến Cát - Bình Dương", TrangThai: "Trả thành công", GoiCuoc: "Chuyển Phát Truyền Thống", TLThucTe: 22000, KLQuyDoi: 20000, KLTinhCuoc: 22000, CODAmount: 0, GiaTriKhaiGia: 0, PhiDVKhiaGia: 0, PhiGiaoHang: 99000, PhiGT1P: 0, PhiTraHang: 99000, PhiGiaoLai: 0, PhiDropOffStation: 0, PhiPickUpStation: 0, PhiThuHo: 0, PhiThuHoiChungTu: 0, PhiDongKiem: 0, PhiDoiDiaChiGiao: 0, PhiDoiDiaChiTra: 0, KhuyenMai: 0, MienCuoc: 0, TongCuoc: 217800, LoaiDonHang: "Pick-up", Tuyen: "NoiVung", TuTinh: "Hồ Chí Minh", DenTinh: "Bình Dương", ThangDoiSoat: "01-11-2026" }
+  ];
+
+  document.getElementById("raw-file-status").innerHTML = `
+    <span class="flex items-center gap-1.5 text-ghn-navy font-semibold">
+      <i data-lucide="sparkles" class="w-4 h-4 text-ghn-orange"></i>
+      <span>${currentFileName}</span>
+    </span>
+    <span class="bg-blue-50 text-ghn-navy font-semibold px-2 py-0.5 rounded-md">${currentRawRows.length} đơn mẫu</span>
+  `;
+  lucide.createIcons();
+  populateMaKHDropdown();
+  showToast("Đã nạp dữ liệu Demo cho Icon Denim (5552098) & Trạm Vớ (5325560)!", "success");
+}
+
+// ============================================================================
+// 8. TAB 2: CUSTOMER & TARIFF CONFIGURATOR (CRUD + EXCEL IMPORT/TEMPLATE)
+// ============================================================================
+function renderCustomerCards() {
+  const grid = document.getElementById("customer-cards-grid");
+  const keys = Object.keys(customerConfigs);
+
+  grid.innerHTML = keys.map(key => {
+    const c = customerConfigs[key];
+    return `
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col justify-between hover:border-slate-300 transition-all">
+        <div>
+          <div class="flex items-start justify-between gap-3 mb-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white font-bold text-xs">${c.maKH}</span>
+                <h3 class="font-extrabold text-base text-slate-800">${c.shortName}</h3>
+                <span class="px-2 py-0.5 rounded-md text-[11px] font-semibold ${c.routingMode === 'zone' ? 'bg-blue-50 text-ghn-navy' : 'bg-purple-50 text-purple-700'}">
+                  ${c.routingMode === 'zone' ? 'Theo Vùng (6 tuyến)' : 'Cặp Tỉnh Trực Tiếp (A→L)'}
+                </span>
+              </div>
+              <p class="text-xs font-semibold text-slate-600 mt-1.5">${c.legalName || "—"}</p>
+              <p class="text-[11px] text-slate-400 mt-0.5">MST: ${c.taxCode || "—"} | ĐC: ${c.address || "—"}</p>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button onclick="openCustomerModal('${c.maKH}')" class="p-2 rounded-lg text-slate-600 hover:text-ghn-orange hover:bg-orange-50 transition-colors" title="Chỉnh sửa bảng giá">
+                <i data-lucide="edit-3" class="w-4 h-4"></i>
+              </button>
+              <button onclick="duplicateCustomer('${c.maKH}')" class="p-2 rounded-lg text-slate-600 hover:text-ghn-navy hover:bg-blue-50 transition-colors" title="Nhân bản bảng giá cho khách mới">
+                <i data-lucide="copy" class="w-4 h-4"></i>
+              </button>
+              <button onclick="deleteCustomer('${c.maKH}')" class="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors" title="Xóa cấu hình">
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Surcharge Pills -->
+          <div class="flex flex-wrap gap-2 mb-4">
+            <span class="px-2.5 py-1 rounded-lg bg-orange-50 border border-orange-200 text-ghn-orangeDark text-xs font-semibold">
+              VSVX: ${c.surcharges.vsvxPct}%
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">
+              Trả hàng: ${c.surcharges.returnPct}%
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">
+              Khai giá: ${c.surcharges.insPct}% (miễn ≤ ${formatNum(c.surcharges.insThreshold)}đ)
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">
+              VAT: ${c.surcharges.vatPct}%
+            </span>
+          </div>
+
+          <!-- Compact Price Preview Table -->
+          <div class="overflow-x-auto border border-slate-100 rounded-xl">
+            <table class="w-full text-[11px] text-left">
+              <thead class="bg-slate-50 text-slate-500 font-semibold border-b border-slate-100">
+                <tr>
+                  <th class="py-1.5 px-2.5">Tuyến</th>
+                  <th class="py-1.5 px-2.5 text-right">Min ≤20kg</th>
+                  <th class="py-1.5 px-2.5 text-right">20-100kg</th>
+                  <th class="py-1.5 px-2.5 text-right">100-&lt;300kg</th>
+                  <th class="py-1.5 px-2.5 text-right">≥300kg</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${c.prices.slice(0, 6).map(p => `
+                  <tr>
+                    <td class="py-1.5 px-2.5 font-bold text-slate-700">${p.code}</td>
+                    <td class="py-1.5 px-2.5 text-right text-slate-600">${formatNum(p.min20)}</td>
+                    <td class="py-1.5 px-2.5 text-right text-slate-600">${formatNum(p.t20_100)}</td>
+                    <td class="py-1.5 px-2.5 text-right text-slate-600">${formatNum(p.t100_300)}</td>
+                    <td class="py-1.5 px-2.5 text-right text-slate-600">${formatNum(p.t300)}</td>
+                  </tr>
+                `).join("")}
+                ${c.prices.length > 6 ? `<tr><td colspan="5" class="py-1 px-2.5 text-center text-slate-400 italic">... và ${c.prices.length - 6} tuyến khác (nhấn Sửa để xem đủ)</td></tr>` : ""}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  lucide.createIcons();
+}
+
+function quickCreateCustomerFromRaw(maKH, shortName) {
+  openCustomerModal(null, { maKH, shortName });
+}
+
+function openCustomerModal(maKH, prefill = null) {
+  editingCustomerKey = maKH;
+  const modal = document.getElementById("customer-modal");
+  const title = document.getElementById("modal-title");
+
+  let data;
+  if (maKH && customerConfigs[maKH]) {
+    title.textContent = `Chỉnh Sửa Bảng Giá — ${customerConfigs[maKH].shortName} (${maKH})`;
+    data = JSON.parse(JSON.stringify(customerConfigs[maKH]));
+  } else {
+    title.textContent = "Thêm Khách Hàng & Bảng Giá Mới";
+    data = {
+      maKH: prefill?.maKH || "",
+      shortName: prefill?.shortName || "",
+      legalName: "",
+      address: "",
+      taxCode: "",
+      contact: "",
+      routingMode: "zone",
+      prices: JSON.parse(JSON.stringify(DEFAULT_CUSTOMERS["5325560"].prices)),
+      surcharges: { vsvxPct: 20, returnPct: 50, insPct: 0.5, insThreshold: 3000000, vatPct: 8 }
+    };
+  }
+
+  document.getElementById("cfg-makh").value = data.maKH;
+  document.getElementById("cfg-makh").disabled = Boolean(maKH);
+  document.getElementById("cfg-short-name").value = data.shortName;
+  document.getElementById("cfg-legal-name").value = data.legalName || "";
+  document.getElementById("cfg-address").value = data.address || "";
+  document.getElementById("cfg-tax").value = data.taxCode || "";
+  document.getElementById("cfg-contact").value = data.contact || "";
+  document.getElementById("cfg-routing-mode").value = data.routingMode || "zone";
+
+  document.getElementById("cfg-vsvx-pct").value = data.surcharges.vsvxPct ?? 20;
+  document.getElementById("cfg-return-pct").value = data.surcharges.returnPct ?? 50;
+  document.getElementById("cfg-ins-pct").value = data.surcharges.insPct ?? 0.5;
+  document.getElementById("cfg-ins-threshold").value = data.surcharges.insThreshold ?? 3000000;
+  document.getElementById("cfg-vat-pct").value = data.surcharges.vatPct ?? 8;
+
+  renderModalPriceRows(data.prices);
+  updateRoutingModeDescription(data.routingMode);
+
+  modal.classList.remove("hidden");
+  lucide.createIcons();
+}
+
+function closeCustomerModal() {
+  document.getElementById("customer-modal").classList.add("hidden");
+}
+
+function updateRoutingModeDescription(mode) {
+  const desc = document.getElementById("routing-mode-desc");
+  if (mode === "zone") {
+    desc.innerHTML = `<strong>Cơ chế Theo Vùng (giống Trạm Vớ):</strong> Hệ thống tự động ánh xạ <code>TuTinh</code> & <code>DenTinh</code> qua bảng 63 Tỉnh/Thành → 6 tuyến chuẩn (<code>Nội tỉnh</code>, <code>Nội vùng 1</code>, <code>Nội vùng 2</code>, <code>Cận vùng</code>, <code>Liên vùng đặc biệt</code>, <code>Liên vùng</code>).`;
+  } else {
+    desc.innerHTML = `<strong>Cơ chế Cặp Tỉnh Trực Tiếp (giống Icon Denim):</strong> Ghép trực tiếp <code>TuTinh + DenTinh</code> qua ma trận 132 cặp tuyến xuất phát từ TP.HCM (<code>A → F</code>) và Hà Nội (<code>G → L</code>).`;
+  }
+}
+
+function onRoutingModeChange() {
+  const mode = document.getElementById("cfg-routing-mode").value;
+  updateRoutingModeDescription(mode);
+  const templatePrices = mode === "zone"
+    ? DEFAULT_CUSTOMERS["5325560"].prices
+    : DEFAULT_CUSTOMERS["5552098"].prices;
+  renderModalPriceRows(templatePrices);
+}
+
+function renderModalPriceRows(prices) {
+  const tbody = document.getElementById("cfg-price-tbody");
+  tbody.innerHTML = prices.map((p, idx) => `
+    <tr data-idx="${idx}">
+      <td class="py-2 px-3">
+        <input type="text" class="p-code w-full border border-slate-200 rounded-lg px-2 py-1 font-bold text-slate-800 bg-slate-50" value="${p.code}" />
+      </td>
+      <td class="py-2 px-3">
+        <input type="text" class="p-name w-full border border-slate-200 rounded-lg px-2 py-1 text-slate-600" value="${p.name || ''}" />
+      </td>
+      <td class="py-2 px-3">
+        <input type="number" class="p-min20 w-full border border-slate-200 rounded-lg px-2 py-1 text-right font-semibold" value="${p.min20}" />
+      </td>
+      <td class="py-2 px-3">
+        <input type="number" class="p-t20 w-full border border-slate-200 rounded-lg px-2 py-1 text-right font-semibold" value="${p.t20_100}" />
+      </td>
+      <td class="py-2 px-3">
+        <input type="number" class="p-t100 w-full border border-slate-200 rounded-lg px-2 py-1 text-right font-semibold" value="${p.t100_300}" />
+      </td>
+      <td class="py-2 px-3">
+        <input type="number" class="p-t300 w-full border border-slate-200 rounded-lg px-2 py-1 text-right font-semibold" value="${p.t300}" />
+      </td>
+    </tr>
+  `).join("");
+}
+
+function saveCustomerConfig() {
+  const maKH = document.getElementById("cfg-makh").value.trim();
+  const shortName = document.getElementById("cfg-short-name").value.trim();
+  if (!maKH || !shortName) {
+    showToast("Vui lòng nhập đầy đủ Mã Khách Hàng (MaKH) và Tên Viết Tắt!", "warning");
+    return;
+  }
+
+  const rows = [...document.querySelectorAll("#cfg-price-tbody tr")];
+  const prices = rows.map(tr => ({
+    code: tr.querySelector(".p-code").value.trim(),
+    name: tr.querySelector(".p-name").value.trim(),
+    min20: Number(tr.querySelector(".p-min20").value) || 0,
+    t20_100: Number(tr.querySelector(".p-t20").value) || 0,
+    t100_300: Number(tr.querySelector(".p-t100").value) || 0,
+    t300: Number(tr.querySelector(".p-t300").value) || 0
+  })).filter(p => p.code !== "");
+
+  const existing = customerConfigs[maKH] || {};
+  const routingMode = document.getElementById("cfg-routing-mode").value;
+
+  customerConfigs[maKH] = {
+    maKH,
+    shortName,
+    legalName: document.getElementById("cfg-legal-name").value.trim(),
+    address: document.getElementById("cfg-address").value.trim(),
+    taxCode: document.getElementById("cfg-tax").value.trim(),
+    contact: document.getElementById("cfg-contact").value.trim(),
+    routingMode,
+    prices,
+    directRoutes: existing.directRoutes || ICON_DENIM_DIRECT_ROUTES,
+    zoneMap: existing.zoneMap || STANDARD_ZONE_MAP,
+    zoneRoutes: existing.zoneRoutes || STANDARD_ZONE_ROUTES,
+    surcharges: {
+      vsvxPct: Number(document.getElementById("cfg-vsvx-pct").value) || 0,
+      returnPct: Number(document.getElementById("cfg-return-pct").value) || 0,
+      insPct: Number(document.getElementById("cfg-ins-pct").value) || 0,
+      insThreshold: Number(document.getElementById("cfg-ins-threshold").value) || 0,
+      vatPct: Number(document.getElementById("cfg-vat-pct").value) || 8
+    }
+  };
+
+  persistCustomerConfigs();
+  closeCustomerModal();
+  renderCustomerCards();
+
+  // Refresh reconciliation dropdown if raw file is loaded
+  if (currentRawRows.length > 0) {
+    populateMaKHDropdown();
+    document.getElementById("selected-makh").value = maKH;
+    runReconciliation();
+  }
+
+  showToast(`Đã lưu cấu hình bảng giá cho ${shortName} (${maKH})!`, "success");
+}
+
+function duplicateCustomer(sourceMaKH) {
+  const src = customerConfigs[sourceMaKH];
+  if (!src) return;
+  openCustomerModal(null);
+  document.getElementById("modal-title").textContent = `Nhân Bản Bảng Giá Từ ${src.shortName}`;
+  document.getElementById("cfg-routing-mode").value = src.routingMode;
+  updateRoutingModeDescription(src.routingMode);
+  renderModalPriceRows(src.prices);
+  document.getElementById("cfg-vsvx-pct").value = src.surcharges.vsvxPct;
+  document.getElementById("cfg-return-pct").value = src.surcharges.returnPct;
+  document.getElementById("cfg-ins-pct").value = src.surcharges.insPct;
+  document.getElementById("cfg-ins-threshold").value = src.surcharges.insThreshold;
+  document.getElementById("cfg-vat-pct").value = src.surcharges.vatPct;
+}
+
+function deleteCustomer(maKH) {
+  if (Object.keys(customerConfigs).length <= 1) {
+    showToast("Cần giữ lại ít nhất 1 cấu hình khách hàng trong hệ thống.", "warning");
+    return;
+  }
+  delete customerConfigs[maKH];
+  persistCustomerConfigs();
+  renderCustomerCards();
+  if (currentRawRows.length > 0) populateMaKHDropdown();
+  showToast(`Đã xóa cấu hình khách hàng ${maKH}.`, "info");
+}
+
+// ============================================================================
+// 9. EXCEL TARIFF TEMPLATE DOWNLOAD & SMART IMPORT
+// ============================================================================
+function downloadTariffTemplate() {
+  const wb = XLSX.utils.book_new();
+
+  const infoSheet = XLSX.utils.aoa_to_sheet([
+    ["THÔNG TIN KHÁCH HÀNG & QUY TẮC PHỤ PHÍ (MẪU IMPORT GHN B2B)"],
+    ["Trường thông tin", "Giá trị", "Ghi chú hướng dẫn"],
+    ["MaKH", "5559999", "Bắt buộc: Mã khách hàng duy nhất khớp với file Raw BI"],
+    ["TenVietTat", "Khách Hàng Mẫu", "Tên thương hiệu hiển thị trên tên file xuất"],
+    ["TenCongTy", "CONG TY TNHH KHACH HANG MAU", "Tên pháp nhân hiển thị trên Bảng Kê"],
+    ["DiaChi", "Số 1 Đường ABC, Quận 1, TP. Hồ Chí Minh", "Địa chỉ xuất hóa đơn"],
+    ["MaSoThue", "0319999999", "Mã số thuế"],
+    ["NguoiLienHe", "Anh/Chị ...", "Người phụ trách đối soát"],
+    ["LoaiTuyen", "zone", "Nhập 'zone' (6 tuyến theo vùng chuẩn) hoặc 'direct' (cặp tỉnh A..L)"],
+    ["PhiVSVX_Pct", 20, "LƯU Ý: Nhập 20 cho 20% VSVX (Huyện/Thị xã), hoặc 0 nếu miễn VSVX"],
+    ["PhiTraHang_Pct", 50, "Nhập 50 cho 50% phí giao hàng, hoặc 100 cho 100%"],
+    ["PhiKhaiGia_Pct", 0.15, "Nhập 0.15 cho 0.15%, hoặc 1 cho 1%"],
+    ["NguongMienKhaiGia", 3000000, "Giá trị khai giá được miễn phí (VD: 3000000 hoặc 0)"],
+    ["VAT_Pct", 8, "Thuế suất VAT (%)"]
+  ]);
+  infoSheet["!cols"] = [{ wch: 24 }, { wch: 42 }, { wch: 52 }];
+  XLSX.utils.book_append_sheet(wb, infoSheet, "Info");
+
+  const priceSheet = XLSX.utils.aoa_to_sheet([
+    ["Tuyến", "Mô tả tuyến", "Min 20kg", "20kg - 100kg", "100kg - <300kg", "Trên 300kg"],
+    ...DEFAULT_CUSTOMERS["5325560"].prices.map(p => [p.code, p.name, p.min20, p.t20_100, p.t100_300, p.t300])
+  ]);
+  priceSheet["!cols"] = [{ wch: 20 }, { wch: 36 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, priceSheet, "Price");
+
+  const routeSheet = XLSX.utils.aoa_to_sheet([
+    ["Vùng đi", "Vùng đến", "Tuyến"],
+    ...STANDARD_ZONE_ROUTES
+  ]);
+  XLSX.utils.book_append_sheet(wb, routeSheet, "Route");
+
+  const zoneSheet = XLSX.utils.aoa_to_sheet([
+    ["Tỉnh", "Vùng"],
+    ...STANDARD_ZONE_MAP
+  ]);
+  XLSX.utils.book_append_sheet(wb, zoneSheet, "Zone");
+
+  XLSX.writeFile(wb, "Mau_Cau_Hinh_Bang_Gia_GHN_B2B.xlsx");
+  showToast("Đã tải file mẫu bảng giá chuẩn! Bạn có thể điền và Import lại vào hệ thống.", "success");
+}
+
+function handleImportTariffExcel(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const wb = XLSX.read(data, { type: "array" });
+
+      if (!wb.Sheets["Price"]) {
+        showToast("File Excel phải có sheet 'Price' chứa bảng đơn giá các tuyến.", "error");
+        return;
+      }
+
+      // Parse Price sheet
+      const priceAOA = XLSX.utils.sheet_to_json(wb.Sheets["Price"], { header: 1, defval: "" });
+      const prices = [];
+      for (let i = 1; i < priceAOA.length; i++) {
+        const r = priceAOA[i];
+        if (!r[0]) continue;
+        // Support both 5-column (Tuyến, Min, 20-100, 100-300, >300) and 6-column (Tuyến, Mô tả, Min, ...)
+        const hasDesc = typeof r[1] === "string" && isNaN(Number(r[1]));
+        prices.push({
+          code: String(r[0]).trim(),
+          name: hasDesc ? String(r[1]).trim() : "",
+          min20: Number(hasDesc ? r[2] : r[1]) || 0,
+          t20_100: Number(hasDesc ? r[3] : r[2]) || 0,
+          t100_300: Number(hasDesc ? r[4] : r[3]) || 0,
+          t300: Number(hasDesc ? r[5] : r[4]) || 0
+        });
+      }
+
+      // Parse Route sheet if available
+      let customRoutes = null;
+      if (wb.Sheets["Route"]) {
+        const rAOA = XLSX.utils.sheet_to_json(wb.Sheets["Route"], { header: 1, defval: "" });
+        customRoutes = rAOA.slice(1).filter(r => r[0] && r[1] && r[2]).map(r => [String(r[0]).trim(), String(r[1]).trim(), String(r[2]).trim()]);
+      }
+
+      // Parse Zone sheet if available
+      let customZones = null;
+      if (wb.Sheets["Zone"]) {
+        const zAOA = XLSX.utils.sheet_to_json(wb.Sheets["Zone"], { header: 1, defval: "" });
+        customZones = zAOA.slice(1).filter(r => r[0] && r[1]).map(r => [String(r[0]).trim(), String(r[1]).trim()]);
+      }
+
+      // Check if Info sheet exists (from Template) OR BK sheet exists (from existing statement file!)
+      let meta = {
+        maKH: "",
+        shortName: file.name.replace(/\.[^.]+$/, ""),
+        legalName: "",
+        address: "",
+        taxCode: "",
+        contact: "",
+        routingMode: customZones ? "zone" : "direct",
+        vsvxPct: 20,
+        returnPct: 50,
+        insPct: 0.15,
+        insThreshold: 3000000,
+        vatPct: 8
+      };
+
+      if (wb.Sheets["Info"]) {
+        const infoAOA = XLSX.utils.sheet_to_json(wb.Sheets["Info"], { header: 1, defval: "" });
+        const map = {};
+        infoAOA.forEach(r => { if (r[0]) map[String(r[0]).trim()] = r[1]; });
+        meta.maKH = String(map.MaKH || "").trim();
+        meta.shortName = String(map.TenVietTat || meta.shortName).trim();
+        meta.legalName = String(map.TenCongTy || "").trim();
+        meta.address = String(map.DiaChi || "").trim();
+        meta.taxCode = String(map.MaSoThue || "").trim();
+        meta.contact = String(map.NguoiLienHe || "").trim();
+        meta.routingMode = String(map.LoaiTuyen || meta.routingMode).trim();
+        meta.vsvxPct = Number(map.PhiVSVX_Pct ?? 20);
+        meta.returnPct = Number(map.PhiTraHang_Pct ?? 50);
+        meta.insPct = Number(map.PhiKhaiGia_Pct ?? 0.15);
+        meta.insThreshold = Number(map.NguongMienKhaiGia ?? 3000000);
+        meta.vatPct = Number(map.VAT_Pct ?? 8);
+      } else if (wb.Sheets["BK"]) {
+        // Extract customer header directly from BK sheet!
+        const bkAOA = XLSX.utils.sheet_to_json(wb.Sheets["BK"], { header: 1, defval: "" });
+        meta.legalName = String(bkAOA[6]?.[2] || "").trim();
+        meta.address = String(bkAOA[7]?.[2] || "").trim();
+        meta.taxCode = String(bkAOA[8]?.[2] || "").trim();
+        meta.contact = String(bkAOA[9]?.[2] || "").trim();
+        const mFile = file.name.match(/^(\d+)\s*-\s*([^_]+)/);
+        if (mFile) {
+          meta.maKH = mFile[1];
+          meta.shortName = mFile[2].trim();
+        }
+      }
+
+      // Open modal pre-populated so user can verify VSVX & Surcharge rules (Requirement #4)
+      openCustomerModal(null);
+      document.getElementById("modal-title").textContent = "Xác Nhận Import Bảng Giá Khách Hàng";
+      document.getElementById("cfg-makh").value = meta.maKH;
+      document.getElementById("cfg-short-name").value = meta.shortName;
+      document.getElementById("cfg-legal-name").value = meta.legalName;
+      document.getElementById("cfg-address").value = meta.address;
+      document.getElementById("cfg-tax").value = meta.taxCode;
+      document.getElementById("cfg-contact").value = meta.contact;
+      document.getElementById("cfg-routing-mode").value = meta.routingMode;
+      updateRoutingModeDescription(meta.routingMode);
+      renderModalPriceRows(prices);
+      document.getElementById("cfg-vsvx-pct").value = meta.vsvxPct;
+      document.getElementById("cfg-return-pct").value = meta.returnPct;
+      document.getElementById("cfg-ins-pct").value = meta.insPct;
+      document.getElementById("cfg-ins-threshold").value = meta.insThreshold;
+      document.getElementById("cfg-vat-pct").value = meta.vatPct;
+
+      // Temporarily store imported routes/zones if user saves
+      if (meta.maKH) {
+        customerConfigs[meta.maKH] = {
+          ...(customerConfigs[meta.maKH] || {}),
+          directRoutes: meta.routingMode === "direct" && customRoutes ? customRoutes : ICON_DENIM_DIRECT_ROUTES,
+          zoneRoutes: meta.routingMode === "zone" && customRoutes ? customRoutes : STANDARD_ZONE_ROUTES,
+          zoneMap: customZones || STANDARD_ZONE_MAP
+        };
+      }
+
+      showToast("Đã đọc bảng giá từ Excel! Vui lòng kiểm tra mục Phụ phí VSVX & nhấn Lưu.", "info");
+    } catch (err) {
+      console.error(err);
+      showToast(`Lỗi import bảng giá: ${err.message}`, "error");
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+// JSON Backup & Restore
+function exportConfigsJson() {
+  const blob = new Blob([JSON.stringify(customerConfigs, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `GHN_B2B_Backup_BangGia_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast("Đã xuất file sao lưu JSON!", "success");
+}
+
+function importConfigsJson(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const parsed = JSON.parse(e.target.result);
+      customerConfigs = { ...customerConfigs, ...parsed };
+      persistCustomerConfigs();
+      renderCustomerCards();
+      if (currentRawRows.length > 0) populateMaKHDropdown();
+      showToast("Đã khôi phục cấu hình bảng giá từ file JSON!", "success");
+    } catch (err) {
+      showToast("File JSON không hợp lệ.", "error");
+    }
+  };
+  reader.readAsText(file);
+}
+
+function resetDefaultConfigs() {
+  customerConfigs = JSON.parse(JSON.stringify(DEFAULT_CUSTOMERS));
+  persistCustomerConfigs();
+  renderCustomerCards();
+  if (currentRawRows.length > 0) populateMaKHDropdown();
+  showToast("Đã khôi phục 2 khách hàng mẫu mặc định (Icon Denim & Trạm Vớ).", "info");
+}
+
+// Initialize Icons & Badge on Load
+window.addEventListener("DOMContentLoaded", () => {
+  updateCustomerCountBadge();
+  lucide.createIcons();
+});
+</script>
+</body>
+</html>

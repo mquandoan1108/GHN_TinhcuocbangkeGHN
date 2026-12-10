@@ -1,0 +1,6 @@
+{
+  "name": "GHN B2B — Đối Soát & Xuất Bảng Kê Cước",
+  "description": "Hệ thống đối soát dữ liệu thô Raw BI và xuất bảng kê cước dịch vụ GHN B2B tự động theo bảng giá bậc thang, tuyến vùng và phụ phí từng khách hàng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
