@@ -14,6 +14,8 @@ export interface WeightBracket {
   maxKg: number | null;
   maxInclusive?: boolean;
   rateType: 'flat' | 'per_kg';
+  baseBracketId?: string;
+  baseWeightKg?: number;
 }
 
 export interface PricingFormulaConfig {
@@ -47,6 +49,15 @@ export interface SurchargeConfig {
   returnStatuses?: string[];
 }
 
+export interface LearnedColumnMapping {
+  colRoleOverrides?: Record<string, string>;
+  selectedHeaders?: Record<string, string>;
+  routeSourceMode?: 'formula_rules' | 'raw_column';
+  routeColLetter?: string;
+  routeRawHeader?: string;
+  weightSourceRawHeader?: string;
+}
+
 export interface LearnedTariffMetadata {
   sourceFileName: string;
   sheetMapping: {
@@ -64,18 +75,28 @@ export interface LearnedTariffMetadata {
   routeStructure?: 'matrix_2d' | 'list_3col';
   routeMatrixOrientation?: 'row_to_col' | 'col_to_row';
   skippedVerifyFields?: string[];
+  selectedColumnSummary?: string[];
+  learnedRuleSummary?: {
+    routeRule: string;
+    weightRule: string;
+    priceRule: string;
+  };
   warnings: string[];
   importedAt: string;
 }
 
 export interface RouteFormulaRules {
   sameProvincePrefix?: string;
+  sameProvinceDirect?: boolean;
   appendUrbanRural?: boolean;
+  urbanRuralSeparator?: string;
   urbanMatchValue?: string;
+  ruralMatchValue?: string;
   urbanLabel?: string;
   ruralLabel?: string;
   urbanLookupField?: 'DenQuan' | 'DenTinh';
   urbanAreaMap?: [string, string][];
+  empiricalProvinceRoutes?: [string, string, string][];
 }
 
 export interface CustomerConfig {
@@ -88,6 +109,7 @@ export interface CustomerConfig {
   routingMode: RoutingMode;
   zoneSourceField?: 'quan_then_tinh' | 'tinh_only';
   routeFormulaRules?: RouteFormulaRules;
+  learnedColumns?: LearnedColumnMapping;
   pricingMethod?: PricingMethod;
   weightBrackets?: WeightBracket[];
   pricingFormula?: PricingFormulaConfig;

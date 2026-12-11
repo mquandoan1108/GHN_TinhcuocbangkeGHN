@@ -23,12 +23,12 @@ export function formatNum(num: number | undefined | null): string {
 export function normalizeProvince(name: unknown): string {
   if (!name) return '';
   let s = String(name).trim().replace(/\s+/g, ' ');
-  s = s.replace(/^(Thành phố|TP\.|TP|Tỉnh)\s+/i, '').trim();
+  s = s.replace(/^(?:Thành phố\s+|TP\.?\s*|Tỉnh\s+)/i, '').trim();
   const lower = s.toLowerCase();
-  if (lower === 'hcm' || lower === 'tp.hcm' || lower === 'tp hồ chí minh' || lower === 'hồ chí minh') {
+  if (lower === 'hcm' || lower === 'tp.hcm' || lower === 'tp hcm' || lower === 'tp hồ chí minh' || lower === 'hồ chí minh') {
     return 'Hồ Chí Minh';
   }
-  if (lower === 'hn' || lower === 'tp.hn' || lower === 'tp hà nội' || lower === 'hà nội') {
+  if (lower === 'hn' || lower === 'tp.hn' || lower === 'tp hn' || lower === 'tp hà nội' || lower === 'hà nội') {
     return 'Hà Nội';
   }
   if (lower === 'thừa thiên - huế' || lower === 'thừa thiên huế' || lower === 'huế') {
@@ -201,6 +201,27 @@ export function getEffectivePricingMethod(cfg: CustomerConfig): PricingMethod {
   return cfg.maKH === '5552098' || cfg.maKH === '5325560' ? 'min20_plus_excess' : 'flat_tier';
 }
 
+export function parseFlexibleNumber(val: unknown): number {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const s = String(val ?? '').trim();
+  if (!s) return 0;
+  const cleaned = s
+    .replace(/\s+/g, '')
+    .replace(/\/(?:kg|g|gr|đơn|don|kien)$/i, '')
+    .replace(/(?:vnđ|vnd|đ|kg|gr|gram|g)$/i, '');
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+    return Number(cleaned.replace(/,/g, '')) || 0;
+  }
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+    return Number(cleaned.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  if (/^-?\d+,\d{1,2}$/.test(cleaned)) {
+    return Number(cleaned.replace(',', '.')) || 0;
+  }
+  const fallback = Number(cleaned.replace(/,/g, ''));
+  return Number.isFinite(fallback) ? fallback : 0;
+}
+
 export function getZoneOrRouteKey(val: unknown): string {
   const s = String(val ?? '').trim();
   if (!s) return '';
@@ -209,8 +230,8 @@ export function getZoneOrRouteKey(val: unknown): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd')
-    .replace(/^(tp\.?|thanh pho|tinh)\s+/i, '')
-    .replace(/[-–_]+/g, ' ')
+    .replace(/^(?:tp\.?\s*|(?:thanh pho|tinh)\s+)/i, '')
+    .replace(/[-–_/(),*]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (cleaned === 'hcm' || cleaned === 'tp hcm' || cleaned === 'sai gon') return 'ho chi minh';
@@ -218,22 +239,92 @@ export function getZoneOrRouteKey(val: unknown): string {
   return cleaned;
 }
 
+function stripUrbanRuralSuffixKey(routeKey: string): string {
+  return routeKey
+    .replace(/\s+(?:urban|rural|noi thanh|ngoai thanh|inner|outer|nt|ngt)$/i, '')
+    .trim();
+}
+
+export function readConfiguredOrderValue(
+  row: RawOrderRow,
+  cfg: CustomerConfig | undefined,
+  canonicalKey: string
+): unknown {
+  if (canonicalKey === 'Tuyen' && cfg?.learnedColumns?.routeColLetter) {
+    const colLetter = cfg.learnedColumns.routeColLetter;
+    const hdrKey = `__HDR__${colLetter}`;
+    const valKey = `__COL__${colLetter}`;
+    const expectedHdr = cfg.learnedColumns.routeRawHeader;
+    if (
+      row[valKey] !== undefined &&
+      (!expectedHdr || row[hdrKey] === expectedHdr)
+    ) {
+      return row[valKey];
+    }
+  }
+  const customHeader = cfg?.learnedColumns?.selectedHeaders?.[canonicalKey];
+  if (customHeader) {
+    if (customHeader in row && row[customHeader] !== undefined && row[customHeader] !== '') {
+      return row[customHeader];
+    }
+    // When the user explicitly mapped a distinct column header for Tuyen and that column is absent in Raw BI,
+    // do not silently fall back to an unmapped/rejected default 'Tuyen' column.
+    if (canonicalKey === 'Tuyen' && customHeader !== 'Tuyen') {
+      return '';
+    }
+  }
+  return row[canonicalKey];
+}
+
 export function extractOrderWeightGrams(
   row: RawOrderRow,
-  formula?: PricingFormulaConfig
+  formula?: PricingFormulaConfig,
+  cfg?: CustomerConfig
 ): number {
   const field = formula?.weightField || 'KLTinhCuoc';
   let rawVal = 0;
+  let usedFallbackStaticUnit: 'g' | 'kg' | undefined;
+  const tl = parseFlexibleNumber(readConfiguredOrderValue(row, cfg, 'TLThucTe'));
+  const klqd = parseFlexibleNumber(readConfiguredOrderValue(row, cfg, 'KLQuyDoi'));
+  const kltc = parseFlexibleNumber(readConfiguredOrderValue(row, cfg, 'KLTinhCuoc'));
+
   if (field === 'MAX_TL_KL') {
-    const tl = Number(row.TLThucTe) || 0;
-    const klqd = Number(row.KLQuyDoi) || 0;
-    const kltc = Number(row.KLTinhCuoc) || 0;
     rawVal = Math.max(tl, klqd) || kltc;
   } else {
-    rawVal = Number(row[field] ?? row.KLTinhCuoc) || 0;
+    const customWeightHeader = cfg?.learnedColumns?.weightSourceRawHeader;
+    if (
+      field === 'KLTinhCuoc' &&
+      customWeightHeader &&
+      row[customWeightHeader] !== undefined &&
+      row[customWeightHeader] !== ''
+    ) {
+      rawVal = parseFlexibleNumber(row[customWeightHeader]);
+      if (/\((?:kg)\)|\bkg\b/i.test(customWeightHeader) && !/\((?:g)\)|\bgram/i.test(customWeightHeader)) {
+        usedFallbackStaticUnit = 'kg';
+      } else if (/\((?:g)\)|\bgram/i.test(customWeightHeader)) {
+        usedFallbackStaticUnit = 'g';
+      }
+    }
+    if (rawVal <= 0) {
+      rawVal = parseFlexibleNumber(readConfiguredOrderValue(row, cfg, field));
+    }
+    if (rawVal <= 0 && field !== 'KLTinhCuoc') {
+      rawVal = kltc;
+    }
+    if (rawVal <= 0) {
+      rawVal = Math.max(tl, klqd);
+      if (rawVal > 0 && formula?.weightUnit === 'kg') {
+        // Raw BI TLThucTe / KLQuyDoi are normally grams when KLTinhCuoc header from Data BI was in kg and absent in Raw BI
+        const customHdr = cfg?.learnedColumns?.selectedHeaders?.[field];
+        if (customHdr && !(customHdr in row)) {
+          usedFallbackStaticUnit = 'g';
+        }
+      }
+    }
   }
   if (rawVal <= 0) return 0;
-  return formula?.weightUnit === 'kg' ? rawVal * 1000 : rawVal;
+  const effectiveUnit = usedFallbackStaticUnit || formula?.weightUnit || 'g';
+  return effectiveUnit === 'kg' ? rawVal * 1000 : rawVal;
 }
 
 function findMatchingBracket(
@@ -253,6 +344,37 @@ function findMatchingBracket(
   return brackets[brackets.length - 1];
 }
 
+function resolveBaseForBracket(
+  matched: WeightBracket,
+  brackets: WeightBracket[],
+  tier: PriceTier,
+  formula: PricingFormulaConfig
+): { baseKg: number; basePrice: number } {
+  if (matched.baseBracketId) {
+    const baseB = brackets.find((b) => b.id === matched.baseBracketId);
+    const basePrice = getBracketPrice(tier, matched.baseBracketId);
+    const baseKg = matched.baseWeightKg ?? baseB?.maxKg ?? baseB?.minKg ?? formula.baseMinKg ?? 0;
+    return { baseKg, basePrice };
+  }
+
+  const matchedIdx = brackets.findIndex((b) => b.id === matched.id);
+  let prevFlat: WeightBracket | undefined;
+  for (let i = matchedIdx - 1; i >= 0; i--) {
+    if (brackets[i].rateType === 'flat') {
+      prevFlat = brackets[i];
+      break;
+    }
+  }
+  if (!prevFlat) {
+    const allFlats = brackets.filter((b) => b.rateType === 'flat');
+    prevFlat = allFlats.length > 0 ? allFlats[allFlats.length - 1] : undefined;
+  }
+
+  const baseKg = matched.baseWeightKg ?? prevFlat?.maxKg ?? prevFlat?.minKg ?? formula.baseMinKg ?? 0;
+  const basePrice = prevFlat ? getBracketPrice(tier, prevFlat.id) : 0;
+  return { baseKg, basePrice };
+}
+
 function calculateDynamicBracketFee(
   weightGrams: number,
   tier: PriceTier,
@@ -266,8 +388,9 @@ function calculateDynamicBracketFee(
     return { fee: 0, billedKg: 0 };
   }
 
-  // Determine bracket matching using roundedKg for step-based formulas or rawKg for exact thresholds
-  const matchKg = step === 0 ? rawKg : roundedKg;
+  // Compare rawKg for Excel IF(AS<=X, ...) branches unless formula rounds total kg before comparison
+  const matchKg =
+    step === 0 || formula.excessRounding !== 'round_total_first' ? rawKg : roundedKg;
   const matched = findMatchingBracket(matchKg, brackets);
   if (!matched) return { fee: 0, billedKg: roundedKg };
 
@@ -287,9 +410,10 @@ function calculateDynamicBracketFee(
     }
     let total = lastFlatBracket ? getBracketPrice(tier, lastFlatBracket.id) : 0;
     const baseBoundary = formula.baseMinKg ?? lastFlatBracket?.maxKg ?? 0;
-    const effectiveKg = formula.excessRounding === 'round_excess'
-      ? baseBoundary + roundWeightByStep(Math.max(0, rawKg - baseBoundary), step)
-      : roundedKg;
+    const effectiveKg =
+      formula.excessRounding === 'round_excess'
+        ? baseBoundary + roundWeightByStep(Math.max(0, rawKg - baseBoundary), step)
+        : roundedKg;
     for (const b of brackets) {
       if (b.rateType !== 'per_kg') continue;
       const lower = Math.max(b.minKg, baseBoundary);
@@ -312,13 +436,12 @@ function calculateDynamicBracketFee(
     };
   }
 
-  // Default: 'base_plus_excess'
+  // Default: 'base_plus_excess' (supports single or multiple flat-base segments)
   if (matched.rateType === 'flat') {
     return { fee: Math.round(getBracketPrice(tier, matched.id)), billedKg: roundedKg };
   }
 
-  const baseKg = formula.baseMinKg ?? lastFlatBracket?.maxKg ?? 0;
-  const basePrice = lastFlatBracket ? getBracketPrice(tier, lastFlatBracket.id) : 0;
+  const { baseKg, basePrice } = resolveBaseForBracket(matched, brackets, tier, formula);
   const excessRoundedKg =
     formula.excessRounding === 'round_total_first'
       ? Math.max(0, roundedKg - baseKg)
@@ -354,45 +477,155 @@ export function parseFlexibleDate(val: unknown): { text: string; excelSerial: nu
   return { text: str, excelSerial: null };
 }
 
+function normalizeDistrictKeyVariants(text: unknown): string[] {
+  const raw = String(text ?? '').trim();
+  if (!raw) return [];
+  const primary = getZoneOrRouteKey(raw);
+  const variants = new Set<string>();
+  if (primary) variants.add(primary);
+
+  const expanded = primary
+    .replace(/\bq\.\s*/g, 'quan ')
+    .replace(/\bh\.\s*/g, 'huyen ')
+    .replace(/\btx\.\s*/g, 'thi xa ')
+    .replace(/\btt\.\s*/g, 'thi tran ')
+    .replace(/\btp\.\s*/g, 'thanh pho ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (expanded) variants.add(expanded);
+
+  const strippedPrefix = expanded
+    .replace(/^(quan|huyen|thi xa|thanh pho)\s+/i, '')
+    .trim();
+  if (strippedPrefix) variants.add(strippedPrefix);
+
+  return Array.from(variants);
+}
+
+function findInZoneOrAreaTable(
+  table: [string, string][],
+  text: unknown
+): [string, string] | undefined {
+  const variants = normalizeDistrictKeyVariants(text);
+  if (variants.length === 0 || table.length === 0) return undefined;
+  const stripAdminTokens = (s: string) =>
+    getZoneOrRouteKey(s)
+      .replace(/\b(tp|thanh pho|tinh)\s+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  for (const v of variants) {
+    const hit = table.find((entry) => getZoneOrRouteKey(entry[0]) === v);
+    if (hit) return hit;
+  }
+
+  const normalizedTargets = new Set(variants.map(stripAdminTokens).filter(Boolean));
+  for (const entry of table) {
+    const entryNorm = stripAdminTokens(entry[0]);
+    if (entryNorm && normalizedTargets.has(entryNorm)) {
+      return entry;
+    }
+  }
+
+  // Fallback: compare district prefix before dash only when province part also matches (if present on both)
+  const rawStr = String(text ?? '').trim();
+  const dashIdx = rawStr.search(/[-–—]/);
+  if (dashIdx > 0) {
+    const distPart = rawStr.slice(0, dashIdx).trim();
+    const provPart = getProvinceCanonicalKey(rawStr.slice(dashIdx + 1).trim());
+    const distVariants = new Set(normalizeDistrictKeyVariants(distPart));
+    for (const entry of table) {
+      const eStr = String(entry[0] || '').trim();
+      const eDash = eStr.search(/[-–—]/);
+      const eDist = eDash > 0 ? eStr.slice(0, eDash).trim() : eStr;
+      const eProv = eDash > 0 ? getProvinceCanonicalKey(eStr.slice(eDash + 1).trim()) : '';
+      if (eProv && provPart && eProv !== provPart) continue;
+      const eDistVariants = normalizeDistrictKeyVariants(eDist);
+      if (eDistVariants.some((dv) => distVariants.has(dv))) {
+        return entry;
+      }
+    }
+  }
+
+  return undefined;
+}
+
 export function calculateOrderCharges(row: RawOrderRow, cfg: CustomerConfig): OrderChargeCalculation {
-  const tuTinhKey = getProvinceCanonicalKey(row.TuTinh);
-  const denTinhKey = getProvinceCanonicalKey(row.DenTinh);
-  const tuTinhDisplay = resolveProvinceOrFromQuan(row.TuTinh, row.TuQuan, cfg);
-  const denTinhDisplay = resolveProvinceOrFromQuan(row.DenTinh, row.DenQuan, cfg);
+  const rawTuTinh = readConfiguredOrderValue(row, cfg, 'TuTinh');
+  const rawDenTinh = readConfiguredOrderValue(row, cfg, 'DenTinh');
+  const rawTuQuan = readConfiguredOrderValue(row, cfg, 'TuQuan');
+  const rawDenQuan = readConfiguredOrderValue(row, cfg, 'DenQuan');
+  const rawTrangThai = readConfiguredOrderValue(row, cfg, 'TrangThai');
+  const rawGiaTriKhaiGia = readConfiguredOrderValue(row, cfg, 'GiaTriKhaiGia');
+  const rawTuyenCol = String(readConfiguredOrderValue(row, cfg, 'Tuyen') ?? '').trim();
+
+  const tuTinhDisplay = resolveProvinceOrFromQuan(rawTuTinh, rawTuQuan, cfg);
+  const denTinhDisplay = resolveProvinceOrFromQuan(rawDenTinh, rawDenQuan, cfg);
+  const tuTinhKey = getProvinceCanonicalKey(tuTinhDisplay || rawTuTinh);
+  const denTinhKey = getProvinceCanonicalKey(denTinhDisplay || rawDenTinh);
   // Keep DenQuan completely intact (including "Huyện" / "Thị xã") for VSVX detection
-  const denQuan = String(row.DenQuan || '').trim();
-  const denTinhStr = String(row.DenTinh || '').trim();
-  const trangThai = String(row.TrangThai || '').trim();
-  const klTinhCuoc = extractOrderWeightGrams(row, cfg.pricingFormula);
-  const giaTriKhaiGia = Number(row.GiaTriKhaiGia) || 0;
+  const denQuan = String(rawDenQuan || '').trim();
+  const denTinhStr = String(rawDenTinh || '').trim();
+  const trangThai = String(rawTrangThai || '').trim();
+  const klTinhCuoc = extractOrderWeightGrams(row, cfg.pricingFormula, cfg);
+  const giaTriKhaiGia = parseFlexibleNumber(rawGiaTriKhaiGia);
 
   let vungDi = '';
   let vungDen = '';
   let routeCode = '';
+  let usedDirectRule = false;
+  const rRules = cfg.routeFormulaRules;
 
-  if (cfg.routingMode === 'direct') {
-    const found = (cfg.directRoutes || []).find(
-      (r) => getProvinceCanonicalKey(r[0]) === tuTinhKey && getProvinceCanonicalKey(r[1]) === denTinhKey
+  // If user explicitly chose a non-formula Raw column as Tuyen in Step 2 and Raw BI provides it, honor it first
+  const preferRawTuyen =
+    cfg.learnedColumns?.routeSourceMode === 'raw_column' &&
+    Boolean(rawTuyenCol) &&
+    (cfg.prices || []).some(
+      (p) =>
+        String(p.code).trim().toLowerCase() === rawTuyenCol.toLowerCase() ||
+        getZoneOrRouteKey(p.code) === getZoneOrRouteKey(rawTuyenCol)
     );
-    routeCode = found
-      ? found[2]
-      : tuTinhKey && tuTinhKey === denTinhKey
-        ? cfg.prices[0]?.code || 'A'
-        : 'KHÔNG TÌM THẤY TUYẾN';
+
+  if (preferRawTuyen) {
+    routeCode = rawTuyenCol;
+    usedDirectRule = true;
+  } else if (cfg.routingMode === 'direct') {
+    const isSameProvince = Boolean(
+      rRules?.sameProvincePrefix && tuTinhKey && denTinhKey && tuTinhKey === denTinhKey
+    );
+    if (isSameProvince && rRules?.sameProvincePrefix) {
+      routeCode = rRules.sameProvincePrefix;
+      if (rRules.sameProvinceDirect) {
+        usedDirectRule = true;
+      }
+    } else {
+      const found = (cfg.directRoutes || []).find(
+        (r) => getProvinceCanonicalKey(r[0]) === tuTinhKey && getProvinceCanonicalKey(r[1]) === denTinhKey
+      );
+      const empFound =
+        !found && rRules?.empiricalProvinceRoutes
+          ? rRules.empiricalProvinceRoutes.find(
+              (r) =>
+                getProvinceCanonicalKey(r[0]) === tuTinhKey &&
+                getProvinceCanonicalKey(r[1]) === denTinhKey
+            )
+          : undefined;
+      routeCode = found
+        ? found[2]
+        : empFound
+          ? empFound[2]
+          : tuTinhKey && tuTinhKey === denTinhKey
+            ? cfg.prices[0]?.code || 'A'
+            : 'KHÔNG TÌM THẤY TUYẾN';
+    }
   } else {
     const zoneMap = cfg.zoneMap || STANDARD_ZONE_MAP;
     const useQuanFirst = cfg.zoneSourceField !== 'tinh_only';
-    const tuQuanKey = getZoneOrRouteKey(row.TuQuan);
-    const denQuanKey = getZoneOrRouteKey(row.DenQuan);
-    const zDirectTu = tuQuanKey
-      ? zoneMap.find((z) => getZoneOrRouteKey(z[0]) === tuQuanKey)
-      : undefined;
-    const zDirectDen = denQuanKey
-      ? zoneMap.find((z) => getZoneOrRouteKey(z[0]) === denQuanKey)
-      : undefined;
+    const zDirectTu = useQuanFirst ? findInZoneOrAreaTable(zoneMap, rawTuQuan) : undefined;
+    const zDirectDen = useQuanFirst ? findInZoneOrAreaTable(zoneMap, rawDenQuan) : undefined;
 
-    const tuFromQuan = useQuanFirst ? extractProvinceFromQuan(row.TuQuan, zoneMap) : '';
-    const denFromQuan = useQuanFirst ? extractProvinceFromQuan(row.DenQuan, zoneMap) : '';
+    const tuFromQuan = useQuanFirst ? extractProvinceFromQuan(rawTuQuan, zoneMap) : '';
+    const denFromQuan = useQuanFirst ? extractProvinceFromQuan(rawDenQuan, zoneMap) : '';
     const lookupTuKey = tuFromQuan ? getProvinceCanonicalKey(tuFromQuan) : tuTinhKey;
     const lookupDenKey = denFromQuan ? getProvinceCanonicalKey(denFromQuan) : denTinhKey;
 
@@ -401,59 +634,134 @@ export function calculateOrderCharges(row: RawOrderRow, cfg: CustomerConfig): Or
     vungDi = z1 ? z1[1] : tuFromQuan || tuTinhDisplay;
     vungDen = z2 ? z2[1] : denFromQuan || denTinhDisplay;
 
-    const rRules = cfg.routeFormulaRules;
     const isSameProvince = Boolean(
       rRules?.sameProvincePrefix && tuTinhKey && denTinhKey && tuTinhKey === denTinhKey
     );
 
     if (isSameProvince && rRules?.sameProvincePrefix) {
       routeCode = rRules.sameProvincePrefix;
+      if (rRules.sameProvinceDirect) {
+        usedDirectRule = true;
+      }
     } else {
       const vungDiKey = getZoneOrRouteKey(vungDi);
       const vungDenKey = getZoneOrRouteKey(vungDen);
       const rt = (cfg.zoneRoutes || STANDARD_ZONE_ROUTES).find(
         (r) => getZoneOrRouteKey(r[0]) === vungDiKey && getZoneOrRouteKey(r[1]) === vungDenKey
       );
-      routeCode = rt ? rt[2] : 'Liên vùng';
-    }
-
-    if (rRules?.appendUrbanRural) {
-      const urbanLbl = rRules.urbanLabel || 'Urban';
-      const ruralLbl = rRules.ruralLabel || 'Rural';
-      const alreadyTagged =
-        routeCode.toLowerCase().endsWith(`-${urbanLbl.toLowerCase()}`) ||
-        routeCode.toLowerCase().endsWith(`-${ruralLbl.toLowerCase()}`);
-
-      if (!alreadyTagged) {
-        const areaText =
-          rRules.urbanLookupField === 'DenTinh'
-            ? String(row.DenTinh || '').trim()
-            : String(row.DenQuan || row.DenTinh || '').trim();
-        const areaKey = getZoneOrRouteKey(areaText);
-        const areaMap = rRules.urbanAreaMap || [];
-        const matchedArea = areaKey
-          ? areaMap.find((m) => getZoneOrRouteKey(m[0]) === areaKey)
-          : undefined;
-
-        const matchTargetKey = getZoneOrRouteKey(rRules.urbanMatchValue || 'Noi Thanh');
-        let isUrban = false;
-        if (matchedArea) {
-          isUrban = getZoneOrRouteKey(matchedArea[1]) === matchTargetKey;
-        } else if (areaMap.length === 0) {
-          isUrban = /^(quận|q\.|thành phố|tp\.)/i.test(areaText) && !/huyện|thị xã/i.test(areaText);
+      if (rt) {
+        routeCode = rt[2];
+      } else if (rRules?.empiricalProvinceRoutes) {
+        const emp = rRules.empiricalProvinceRoutes.find(
+          (r) =>
+            getProvinceCanonicalKey(r[0]) === tuTinhKey &&
+            getProvinceCanonicalKey(r[1]) === denTinhKey
+        );
+        if (emp) {
+          routeCode = emp[2];
+        } else {
+          routeCode = 'Liên vùng';
         }
-        routeCode = `${routeCode}-${isUrban ? urbanLbl : ruralLbl}`;
+      } else {
+        routeCode = 'Liên vùng';
       }
     }
   }
 
+  const resolveIsUrbanDestination = (): boolean => {
+    const urbanLbl = rRules?.urbanLabel || 'Urban';
+    const areaText =
+      rRules?.urbanLookupField === 'DenTinh'
+        ? String(rawDenTinh || '').trim()
+        : String(rawDenQuan || rawDenTinh || '').trim();
+    const areaMap = rRules?.urbanAreaMap || [];
+    const matchedArea = areaText ? findInZoneOrAreaTable(areaMap, areaText) : undefined;
+
+    const matchTargetKey = getZoneOrRouteKey(rRules?.urbanMatchValue || 'Noi Thanh');
+    const urbanLblKey = getZoneOrRouteKey(urbanLbl);
+    const ruralMatchKey = rRules?.ruralMatchValue
+      ? getZoneOrRouteKey(rRules.ruralMatchValue)
+      : '';
+
+    if (matchedArea) {
+      const areaValKey = getZoneOrRouteKey(matchedArea[1]);
+      if (ruralMatchKey) {
+        return areaValKey !== ruralMatchKey;
+      }
+      return (
+        areaValKey === matchTargetKey ||
+        (Boolean(urbanLblKey) && areaValKey === urbanLblKey)
+      );
+    }
+    const hasMixedAreaEntries =
+      areaMap.length === 0 ||
+      (areaMap.some((e) => getZoneOrRouteKey(e[1]) === matchTargetKey) &&
+        areaMap.some((e) => getZoneOrRouteKey(e[1]) !== matchTargetKey));
+    if (hasMixedAreaEntries) {
+      return (
+        /^(quận|q\.|thành phố|tp\.|tx\.|thị xã\s+tỉnh)/i.test(areaText) &&
+        !/huyện|thị xã/i.test(areaText)
+      );
+    }
+    return false;
+  };
+
+  if (
+    rRules?.appendUrbanRural &&
+    !usedDirectRule &&
+    routeCode &&
+    routeCode !== 'KHÔNG TÌM THẤY TUYẾN'
+  ) {
+    const urbanLbl = rRules.urbanLabel || 'Urban';
+    const ruralLbl = rRules.ruralLabel || 'Rural';
+    const sep = rRules.urbanRuralSeparator ?? '-';
+    const alreadyTagged =
+      routeCode.toLowerCase().endsWith(`${sep.toLowerCase()}${urbanLbl.toLowerCase()}`) ||
+      routeCode.toLowerCase().endsWith(`${sep.toLowerCase()}${ruralLbl.toLowerCase()}`) ||
+      routeCode.toLowerCase().endsWith(`-${urbanLbl.toLowerCase()}`) ||
+      routeCode.toLowerCase().endsWith(`-${ruralLbl.toLowerCase()}`);
+
+    if (!alreadyTagged) {
+      const isUrban = resolveIsUrbanDestination();
+      routeCode = `${routeCode}${sep}${isUrban ? urbanLbl : ruralLbl}`;
+    }
+  }
+
   let billedKg = klTinhCuoc > 0 ? Math.ceil(klTinhCuoc / 1000) : 0;
+  const priceList = cfg.prices || [];
   const routeCodeKey = getZoneOrRouteKey(routeCode);
-  const tier = (cfg.prices || []).find(
+  let tier = priceList.find(
     (p) =>
       String(p.code).trim().toLowerCase() === String(routeCode).trim().toLowerCase() ||
       getZoneOrRouteKey(p.code) === routeCodeKey
   );
+  if (!tier && routeCodeKey) {
+    const baseRouteKey = stripUrbanRuralSuffixKey(routeCodeKey);
+    if (baseRouteKey && baseRouteKey !== routeCodeKey) {
+      // Case 1: routeCode got "-Urban/-Rural" suffix, while Price table keeps this route bare (e.g. "Nội tỉnh")
+      tier = priceList.find((p) => getZoneOrRouteKey(p.code) === baseRouteKey);
+    } else {
+      // Case 2: routeCode is bare (e.g. "Nội tỉnh" or "Liên vùng"), while Price table only has suffixed tiers
+      const suffixedMatches = priceList.filter(
+        (p) => stripUrbanRuralSuffixKey(getZoneOrRouteKey(p.code)) === routeCodeKey
+      );
+      if (suffixedMatches.length === 1) {
+        tier = suffixedMatches[0];
+      } else if (suffixedMatches.length > 1) {
+        const isUrban = resolveIsUrbanDestination();
+        const uKey = getZoneOrRouteKey(rRules?.urbanLabel || 'Urban');
+        const rKey = getZoneOrRouteKey(rRules?.ruralLabel || 'Rural');
+        tier =
+          suffixedMatches.find((p) => {
+            const pk = getZoneOrRouteKey(p.code);
+            return isUrban
+              ? pk.endsWith(` ${uKey}`) || pk.endsWith(' noi thanh') || pk.endsWith(' urban')
+              : pk.endsWith(` ${rKey}`) || pk.endsWith(' ngoai thanh') || pk.endsWith(' rural');
+          }) || suffixedMatches[0];
+        if (tier) routeCode = tier.code;
+      }
+    }
+  }
   const pricingMethod = getEffectivePricingMethod(cfg);
   let phiGiaoHang = 0;
 
@@ -524,15 +832,15 @@ export function calculateOrderCharges(row: RawOrderRow, cfg: CustomerConfig): Or
       ? Math.round(giaTriKhaiGia * (insPct / 100))
       : 0;
 
-  const phiGT1P = Number(row.PhiGT1P) || 0;
-  const phiGiaoLai = Number(row.PhiGiaoLai) || 0;
-  const phiDropOff = Number(row.PhiDropOffStation) || 0;
-  const phiPickUp = Number(row.PhiPickUpStation) || 0;
-  const phiThuHo = Number(row.PhiThuHo) || 0;
-  const phiThuHoiCT = Number(row.PhiThuHoiChungTu) || 0;
-  const phiDongKiem = Number(row.PhiDongKiem) || 0;
-  const khuyenMai = Number(row.KhuyenMai) || 0;
-  const mienCuoc = Number(row.MienCuoc) || 0;
+  const phiGT1P = parseFlexibleNumber(row.PhiGT1P);
+  const phiGiaoLai = parseFlexibleNumber(row.PhiGiaoLai);
+  const phiDropOff = parseFlexibleNumber(row.PhiDropOffStation);
+  const phiPickUp = parseFlexibleNumber(row.PhiPickUpStation);
+  const phiThuHo = parseFlexibleNumber(row.PhiThuHo);
+  const phiThuHoiCT = parseFlexibleNumber(row.PhiThuHoiChungTu);
+  const phiDongKiem = parseFlexibleNumber(row.PhiDongKiem);
+  const khuyenMai = parseFlexibleNumber(row.KhuyenMai);
+  const mienCuoc = parseFlexibleNumber(row.MienCuoc);
 
   const phiKhacRaw =
     phiGT1P +
@@ -546,7 +854,7 @@ export function calculateOrderCharges(row: RawOrderRow, cfg: CustomerConfig): Or
     mienCuoc;
 
   const tongCuocBK = Math.round(phiGiaoHang + phiTraHang + phiVSVX + phiKhaiGia + phiKhacRaw);
-  const tongCuocRaw = Math.round(Number(row.TongCuoc) || 0);
+  const tongCuocRaw = Math.round(parseFlexibleNumber(row.TongCuoc));
   const chenhLech = tongCuocBK - tongCuocRaw;
 
   return {

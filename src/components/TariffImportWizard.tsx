@@ -8,6 +8,7 @@ import {
   Lock,
   RefreshCw,
   Save,
+  Search,
   Sliders,
   X,
 } from 'lucide-react';
@@ -87,6 +88,8 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
   const [matrixOrientation, setMatrixOrientation] = useState<'row_to_col' | 'col_to_row'>(
     () => initialAnalysis?.config.learnedMeta?.routeMatrixOrientation || 'row_to_col'
   );
+  const [verifyFilter, setVerifyFilter] = useState<'all' | 'matched' | 'mismatch'>('all');
+  const [verifySearch, setVerifySearch] = useState('');
 
   const handleRoleChange = (sheetName: string, newRole: SheetRole) => {
     if (!inspection) return;
@@ -181,6 +184,7 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
         sampleSurchargeMatch: 0,
         verificationTarget: 'fee' as const,
         mismatches: [],
+        samples: [],
       };
     }
     return verifyLearnedConfig(draftConfig, initialAnalysis.sampleRows);
@@ -328,6 +332,15 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
           initialAnalysis.routeStructure === 'matrix_2d' ? matrixOrientation : undefined,
         ...(draftConfig.learnedMeta?.skippedVerifyFields?.length
           ? { skippedVerifyFields: draftConfig.learnedMeta.skippedVerifyFields }
+          : {}),
+        ...(draftConfig.learnedMeta?.selectedColumnSummary?.length
+          ? { selectedColumnSummary: draftConfig.learnedMeta.selectedColumnSummary }
+          : {}),
+        ...(initialAnalysis.learnedRuleSummary || draftConfig.learnedMeta?.learnedRuleSummary
+          ? {
+              learnedRuleSummary:
+                initialAnalysis.learnedRuleSummary || draftConfig.learnedMeta?.learnedRuleSummary,
+            }
           : {}),
         warnings: initialAnalysis.questionsForUser,
         importedAt: new Date().toISOString(),
@@ -636,101 +649,121 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
                 </h4>
 
                 {/* Interactive Learned Columns Selector */}
-                {initialAnalysis.dataBiDiagnostic && (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                      <div className="text-xs font-bold text-slate-800">
-                        Chọn cột đang học từ sheet {initialAnalysis.dataBiDiagnostic.sheetName || 'Data BI'}:
-                      </div>
-                      {Object.keys(colRoleOverrides).length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleResetColOverrides}
-                          className="text-[11px] font-semibold text-ghn-navy hover:text-ghn-orange cursor-pointer"
-                        >
-                          Đặt lại tự động
-                        </button>
-                      )}
-                    </div>
-                    {(() => {
-                      const avail = initialAnalysis.dataBiDiagnostic.availableColumns || [];
-                      const formulaCols = avail.filter((ac) => ac.hasFormula);
-                      const dataCols = avail.filter((ac) => !ac.hasFormula);
-                      return (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                          {initialAnalysis.dataBiDiagnostic.columns.map((c) => {
-                            const selectedVal = c.skipped
-                              ? '__SKIP__'
-                              : c.found && c.colLetter
-                                ? c.colLetter
-                                : '';
-                            return (
-                              <div
-                                key={c.key}
-                                className={`border rounded-lg px-2.5 py-2 text-[11px] space-y-1 ${
-                                  c.skipped
-                                    ? 'bg-slate-100/70 border-slate-200'
-                                    : c.found
-                                      ? 'bg-white border-slate-200'
-                                      : 'bg-amber-50/50 border-amber-200'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-1.5">
-                                  <span className="font-semibold text-slate-700 truncate">
-                                    {c.label}
-                                  </span>
-                                  {c.skipped ? (
-                                    <span className="text-[10px] font-medium text-slate-500 shrink-0">
-                                      Bỏ qua đối chiếu
-                                    </span>
-                                  ) : c.hasFormula ? (
-                                    <span className="text-[10px] font-semibold text-emerald-700 shrink-0">
-                                      Công thức
-                                    </span>
-                                  ) : c.found ? (
-                                    <span className="text-[10px] text-slate-500 shrink-0">
-                                      Dữ liệu
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] font-semibold text-amber-700 shrink-0">
-                                      Chưa thấy
-                                    </span>
-                                  )}
-                                </div>
-                                <select
-                                  value={selectedVal}
-                                  onChange={(e) => handleAssignRoleColumn(c.key, e.target.value)}
-                                  className="w-full border border-slate-300 rounded px-1.5 py-1 text-[11px] font-medium bg-white text-slate-900 focus:outline-none focus:border-ghn-orange"
-                                >
-                                  <option value="">-- Chưa chọn --</option>
-                                  <option value="__SKIP__">Trống (Bỏ qua đối chiếu)</option>
-                                  {formulaCols.length > 0 && (
-                                    <optgroup label="Cột có công thức Excel">
-                                      {formulaCols.map((ac) => (
-                                        <option key={`f-${ac.colLetter}`} value={ac.colLetter}>
-                                          {ac.colLetter} · {ac.rawHeader}
-                                        </option>
-                                      ))}
-                                    </optgroup>
-                                  )}
-                                  {dataCols.length > 0 && (
-                                    <optgroup label="Cột dữ liệu trong sheet">
-                                      {dataCols.map((ac) => (
-                                        <option key={`d-${ac.colLetter}`} value={ac.colLetter}>
-                                          {ac.colLetter} · {ac.rawHeader}
-                                        </option>
-                                      ))}
-                                    </optgroup>
-                                  )}
-                                </select>
-                              </div>
-                            );
-                          })}
+                {initialAnalysis.dataBiDiagnostic && (() => {
+                  const cols = initialAnalysis.dataBiDiagnostic.columns;
+                  const formulaCount = cols.filter((c) => c.hasFormula && !c.skipped).length;
+                  const dataCount = cols.filter((c) => c.found && !c.hasFormula && !c.skipped).length;
+                  const avail = initialAnalysis.dataBiDiagnostic.availableColumns || [];
+                  const formulaCols = avail.filter((ac) => ac.hasFormula);
+                  const dataCols = avail.filter((ac) => !ac.hasFormula);
+
+                  return (
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                        <div>
+                          <div className="text-xs font-bold text-slate-800">
+                            Chọn cột đang học từ sheet {initialAnalysis.dataBiDiagnostic.sheetName || 'Data BI'}
+                            <span className="font-medium text-slate-500 tabular-nums">
+                              {' '}· {formulaCount} cột công thức · {dataCount} cột dữ liệu
+                            </span>
+                          </div>
+                          {inspection.isBinaryXlsb && formulaCols.length === 0 && (
+                            <div className="text-[11px] text-amber-800 mt-0.5">
+                              File nhị phân .xlsb không giữ chuỗi công thức Excel đầy đủ khi đọc trên trình duyệt — hãy Save As sang .xlsx để nhận diện toàn bộ cột [Hàm].
+                            </div>
+                          )}
                         </div>
-                      );
-                    })()}
-                  </div>
-                )}
+                        {Object.keys(colRoleOverrides).length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleResetColOverrides}
+                            className="text-[11px] font-semibold text-ghn-navy hover:text-ghn-orange cursor-pointer"
+                          >
+                            Đặt lại tự động
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        {cols.map((c) => {
+                          const selectedVal = c.skipped
+                            ? '__SKIP__'
+                            : c.found && c.colLetter
+                              ? c.colLetter
+                              : '';
+                          return (
+                            <div
+                              key={c.key}
+                              className={`border rounded-lg px-2.5 py-2 text-[11px] space-y-1 ${
+                                c.skipped
+                                  ? 'bg-slate-100/70 border-slate-200'
+                                  : c.found
+                                    ? 'bg-white border-slate-200'
+                                    : 'bg-amber-50/50 border-amber-200'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="font-semibold text-slate-700 truncate">
+                                  {c.label}
+                                </span>
+                                {c.skipped ? (
+                                  <span className="text-[10px] font-medium text-slate-500 shrink-0">
+                                    Bỏ qua đối chiếu
+                                  </span>
+                                ) : c.hasFormula ? (
+                                  <span className="text-[10px] font-semibold text-emerald-700 shrink-0">
+                                    Công thức
+                                  </span>
+                                ) : c.found ? (
+                                  <span className="text-[10px] text-slate-500 shrink-0">
+                                    Dữ liệu
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-amber-700 shrink-0">
+                                    Chưa thấy
+                                  </span>
+                                )}
+                              </div>
+                              <select
+                                value={selectedVal}
+                                onChange={(e) => handleAssignRoleColumn(c.key, e.target.value)}
+                                className="w-full border border-slate-300 rounded px-1.5 py-1 text-[11px] font-medium bg-white text-slate-900 focus:outline-none focus:border-ghn-orange"
+                              >
+                                <option value="">-- Chưa chọn --</option>
+                                <option value="__SKIP__">Trống (Bỏ qua đối chiếu)</option>
+                                {formulaCols.length > 0 && (
+                                  <optgroup label="Cột có công thức Excel">
+                                    {formulaCols.map((ac) => (
+                                      <option key={`f-${ac.colLetter}`} value={ac.colLetter}>
+                                        [Hàm] {ac.colLetter} · {ac.rawHeader}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                {dataCols.length > 0 && (
+                                  <optgroup label="Cột dữ liệu trong sheet">
+                                    {dataCols.map((ac) => (
+                                      <option key={`d-${ac.colLetter}`} value={ac.colLetter}>
+                                        [Tĩnh] {ac.colLetter} · {ac.rawHeader}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                              </select>
+                              {c.hasFormula && c.sampleFormula && !c.skipped && (
+                                <div
+                                  className="text-[10px] font-mono text-emerald-800/80 truncate tabular-nums"
+                                  title={c.sampleFormula}
+                                >
+                                  {c.sampleFormula}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {initialAnalysis.detectedFormulaColumns.length > 0 && (
                   <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -791,6 +824,11 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
                                     Đang học
                                   </div>
                                 ) : null}
+                                {fc.uncachedFormula && (
+                                  <div className="text-[10px] text-amber-700 mt-0.5 whitespace-nowrap">
+                                    Chưa cache giá trị
+                                  </div>
+                                )}
                               </td>
                               <td className="py-1.5 px-3 font-mono text-slate-600 break-all align-top">
                                 {fc.sampleFormula}
@@ -803,21 +841,39 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
                   </div>
                 )}
 
-                {draftConfig.routeFormulaRules && (
-                  <div className="bg-sky-50 border border-sky-200 rounded-lg px-3.5 py-2.5 text-xs text-sky-950">
-                    <span className="font-bold">Quy tắc Tuyến đã học: </span>
-                    <span>
-                      {[
-                        draftConfig.routeFormulaRules.sameProvincePrefix
-                          ? `Cùng Tỉnh → "${draftConfig.routeFormulaRules.sameProvincePrefix}"`
-                          : '',
-                        draftConfig.routeFormulaRules.appendUrbanRural
-                          ? `Khác Tỉnh tra Route; ghép -${draftConfig.routeFormulaRules.urbanLabel || 'Urban'}/-${draftConfig.routeFormulaRules.ruralLabel || 'Rural'} theo ${draftConfig.routeFormulaRules.urbanLookupField || 'DenQuan'}`
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
+                {(initialAnalysis.learnedRuleSummary || draftConfig.learnedMeta?.learnedRuleSummary) && (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/70">
+                    <div className="px-3.5 py-2 bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-800">
+                      Rule tính Phí giao hàng đã học (áp dụng tự động khi nạp Raw BI)
+                    </div>
+                    {(() => {
+                      const summary =
+                        initialAnalysis.learnedRuleSummary ||
+                        draftConfig.learnedMeta?.learnedRuleSummary;
+                      if (!summary) return null;
+                      return (
+                        <div className="divide-y divide-slate-200/80 text-xs">
+                          <div className="px-3.5 py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                            <span className="font-semibold text-slate-700 sm:w-40 shrink-0">
+                              1. Xác định Tuyến
+                            </span>
+                            <span className="text-slate-700 tabular-nums">{summary.routeRule}</span>
+                          </div>
+                          <div className="px-3.5 py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                            <span className="font-semibold text-slate-700 sm:w-40 shrink-0">
+                              2. Quy đổi Trọng lượng
+                            </span>
+                            <span className="text-slate-700 tabular-nums">{summary.weightRule}</span>
+                          </div>
+                          <div className="px-3.5 py-2 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                            <span className="font-semibold text-slate-700 sm:w-40 shrink-0">
+                              3. Dò Bảng giá
+                            </span>
+                            <span className="text-slate-700 tabular-nums">{summary.priceRule}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -1057,28 +1113,39 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
                     <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
                       <tr>
                         <th className="py-2.5 px-3 min-w-[140px]">Tuyến</th>
-                        {brackets.map((b, bIdx) => (
-                          <th key={b.id} className="py-2 px-2.5 min-w-[160px] align-top">
-                            <div className="font-bold text-slate-900 mb-1">{b.label}</div>
-                            <div className="flex items-center gap-1 font-normal text-[11px]">
-                              <select
-                                value={b.rateType}
-                                onChange={(e) =>
-                                  updateBracket(bIdx, {
-                                    rateType: e.target.value as 'flat' | 'per_kg',
-                                  })
-                                }
-                                className="border border-slate-300 bg-white rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-700"
-                              >
-                                <option value="flat">Trọn gói</option>
-                                <option value="per_kg">Đơn giá/kg</option>
-                              </select>
-                              <span className="text-slate-500 font-mono tabular-nums">
-                                ({b.minKg}–{b.maxKg === null ? '∞' : `${b.maxInclusive === false ? '<' : ''}${b.maxKg}`}kg)
-                              </span>
-                            </div>
-                          </th>
-                        ))}
+                        {brackets.map((b, bIdx) => {
+                          const baseB = b.baseBracketId
+                            ? brackets.find((x) => x.id === b.baseBracketId)
+                            : undefined;
+                          return (
+                            <th key={b.id} className="py-2 px-2.5 min-w-[160px] align-top">
+                              <div className="font-bold text-slate-900 mb-1">{b.label}</div>
+                              <div className="flex items-center gap-1 font-normal text-[11px]">
+                                <select
+                                  value={b.rateType}
+                                  onChange={(e) =>
+                                    updateBracket(bIdx, {
+                                      rateType: e.target.value as 'flat' | 'per_kg',
+                                    })
+                                  }
+                                  className="border border-slate-300 bg-white rounded px-1.5 py-0.5 text-[11px] font-medium text-slate-700"
+                                >
+                                  <option value="flat">Trọn gói</option>
+                                  <option value="per_kg">Đơn giá/kg</option>
+                                </select>
+                                <span className="text-slate-500 font-mono tabular-nums">
+                                  ({b.minKg}–{b.maxKg === null ? '∞' : `${b.maxInclusive === false ? '<' : ''}${b.maxKg}`}kg)
+                                </span>
+                              </div>
+                              {b.rateType === 'per_kg' && (baseB || b.baseWeightKg !== undefined) && (
+                                <div className="text-[10px] font-medium text-ghn-navy mt-1">
+                                  Nền: {baseB ? baseB.label : `${b.baseWeightKg}kg`}
+                                  {b.baseWeightKg !== undefined ? ` (${b.baseWeightKg}kg)` : ''}
+                                </div>
+                              )}
+                            </th>
+                          );
+                        })}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1499,95 +1566,340 @@ export const TariffImportWizard: React.FC<TariffImportWizardProps> = ({
                       <span>
                         Thuật toán tính tuyến, khung cân nặng, bước làm tròn và phụ phí đã{' '}
                         <strong>khớp 100% ({liveVerification.sampleTotal} / {liveVerification.sampleTotal} đơn mẫu)</strong>{' '}
-                        với bảng kê gốc! Bạn có thể lưu cấu hình để đối soát chuẩn cho các kỳ sau.
+                        với bảng kê gốc! Kiểm tra bảng chi tiết tuyến và số liệu bên dưới trước khi lưu.
                       </span>
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-950">
-                        <div className="flex items-start gap-2.5">
-                          <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                          <div>
-                            <div className="font-bold text-rose-900">
-                              Chưa mở khóa lưu: Còn{' '}
-                              {(
-                                liveVerification.sampleTotal - liveVerification.sampleExactMatch
-                              ).toLocaleString('vi-VN')}{' '}
-                              đơn lệch so với file mẫu
-                            </div>
-                            <p className="text-rose-800 mt-0.5">
-                              Cần khớp 100% đơn mẫu mới được lưu chính thức. Hãy nhấn Tự Động Dò &amp; Khớp Lại hoặc quay lại Bước 2 điều chỉnh công thức / phụ phí.
-                            </p>
+                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-950">
+                      <div className="flex items-start gap-2.5">
+                        <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-bold text-rose-900">
+                            Chưa mở khóa lưu: Còn{' '}
+                            {(
+                              liveVerification.sampleTotal - liveVerification.sampleExactMatch
+                            ).toLocaleString('vi-VN')}{' '}
+                            đơn lệch so với file mẫu
+                          </div>
+                          <p className="text-rose-800 mt-0.5">
+                            Cần khớp 100% đơn mẫu mới được lưu chính thức. Hãy nhấn Tự Động Dò &amp; Khớp Lại hoặc quay lại Bước 2 điều chỉnh cột / công thức / phụ phí.
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleAutoRecalibrate}
+                        className="px-3.5 py-2 rounded-lg text-xs font-bold bg-ghn-navy hover:bg-ghn-navy-dark text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Tự Động Dò &amp; Khớp Lại</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Learned Route & Column Mapping Verification Strip */}
+                  {(() => {
+                    const routeCounts = new Map<string, { count: number; matched: number }>();
+                    for (const row of liveVerification.samples) {
+                      const key = row.routeLearned || '—';
+                      const cur = routeCounts.get(key) || { count: 0, matched: 0 };
+                      cur.count++;
+                      if (row.routeMatched) cur.matched++;
+                      routeCounts.set(key, cur);
+                    }
+                    const routeEntries = Array.from(routeCounts.entries()).sort(
+                      (a, b) => b[1].count - a[1].count
+                    );
+                    const activeRoutesList =
+                      draftConfig.routingMode === 'zone'
+                        ? draftConfig.zoneRoutes
+                        : draftConfig.directRoutes;
+                    const urbanMap = draftConfig.routeFormulaRules?.urbanAreaMap || [];
+
+                    return (
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-bold text-slate-900">
+                            Thông tin Tuyến &amp; Cột đang áp dụng (dùng cho Raw BI sau khi lưu)
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            {draftConfig.learnedColumns?.routeRawHeader ? (
+                              <span>
+                                Cột Tuyến:{' '}
+                                <strong className="text-ghn-navy">
+                                  {draftConfig.learnedColumns.routeColLetter
+                                    ? `${draftConfig.learnedColumns.routeColLetter} (${draftConfig.learnedColumns.routeRawHeader})`
+                                    : draftConfig.learnedColumns.routeRawHeader}
+                                </strong>{' '}
+                                (
+                                {draftConfig.learnedColumns.routeSourceMode === 'raw_column'
+                                  ? 'Đọc trực tiếp từ cột Raw'
+                                  : 'Tính theo công thức Route/Zone'}
+                                )
+                              </span>
+                            ) : (
+                              <span>
+                                Cơ chế tuyến:{' '}
+                                <strong className="text-ghn-navy">
+                                  {draftConfig.routingMode === 'zone'
+                                    ? 'Tra Vùng → Tuyến'
+                                    : 'Cặp Tỉnh trực tiếp'}
+                                </strong>
+                              </span>
+                            )}
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={handleAutoRecalibrate}
-                          className="px-3.5 py-2 rounded-lg text-xs font-bold bg-ghn-navy hover:bg-ghn-navy-dark text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Tự Động Dò &amp; Khớp Lại</span>
-                        </button>
-                      </div>
-
-                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                        <table className="w-full text-xs text-left">
-                          <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
-                            <tr>
-                              <th className="py-2 px-3">Mã ĐH</th>
-                              <th className="py-2 px-3">Nguyên nhân lệch</th>
-                              <th className="py-2 px-3">Tuyến (Học / File)</th>
-                              <th className="py-2 px-3 text-right">KL</th>
-                              <th className="py-2 px-3 text-right">Phí Giao (Học / File)</th>
-                              <th className="py-2 px-3 text-right">VSVX (Học / File)</th>
-                              <th className="py-2 px-3 text-right">Tổng (Học / File)</th>
-                              <th className="py-2 px-3 text-right">Lệch</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {liveVerification.mismatches.map((m) => (
-                              <tr key={m.maDH} className="hover:bg-slate-50">
-                                <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                                  {m.maDH}
-                                </td>
-                                <td className="py-2 px-3 text-rose-700 font-medium">
-                                  {m.reasons.join(' · ')}
-                                </td>
-                                <td className="py-2 px-3 text-slate-700 whitespace-nowrap">
-                                  <div>
-                                    <span className="font-semibold text-ghn-navy">{m.routeLearned}</span>
-                                    <span className="text-slate-400 mx-1">/</span>
-                                    <span>{m.routeInFile || '—'}</span>
-                                  </div>
-                                  {(m.vungDiInFile || m.vungDenInFile) && (
-                                    <div className="text-[11px] text-slate-500">
-                                      {m.vungDiLearned || '?'}→{m.vungDenLearned || '?'} / {m.vungDiInFile || '?'}→{m.vungDenInFile || '?'}
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums">
-                                  {formatNum(m.weightGrams)}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                                  {formatNum(m.phiGiaoLearned)} / {formatNum(m.phiGiaoInFile)}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                                  {formatNum(m.phiVsvxLearned)} / {formatNum(m.phiVsvxInFile)}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap">
-                                  {formatNum(m.tongCuocLearned)} / {formatNum(m.tongCuocInFile)}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-rose-600 whitespace-nowrap">
-                                  {m.diff > 0 ? `+${formatNum(m.diff)}` : formatNum(m.diff)}
-                                </td>
-                              </tr>
+                        {routeEntries.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-700 pt-1 border-t border-slate-200/80">
+                            <span className="font-semibold text-slate-600">
+                              Phân bổ Tuyến mẫu ({routeEntries.length} tuyến):
+                            </span>
+                            {routeEntries.map(([rCode, stats]) => (
+                              <span key={rCode} className="tabular-nums">
+                                <strong
+                                  className={
+                                    stats.matched === stats.count
+                                      ? 'text-emerald-700'
+                                      : 'text-rose-700'
+                                  }
+                                >
+                                  {rCode}
+                                </strong>
+                                : {stats.count} đơn
+                              </span>
                             ))}
-                          </tbody>
-                        </table>
+                          </div>
+                        )}
+
+                        <details className="bg-white border border-slate-200 rounded-lg">
+                          <summary className="px-3 py-2 font-semibold text-slate-700 cursor-pointer select-none text-[11px]">
+                            Xem bảng tra Tuyến đã học ({activeRoutesList.length} cặp
+                            {urbanMap.length > 0 ? ` · ${urbanMap.length} Quận/Huyện Nội-Ngoại thành` : ''})
+                          </summary>
+                          <div className="px-3 pb-3 pt-2 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+                            <div className="max-h-40 overflow-y-auto border border-slate-100 rounded">
+                              <table className="w-full text-left">
+                                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
+                                  <tr>
+                                    <th className="py-1 px-2">Đi</th>
+                                    <th className="py-1 px-2">Đến</th>
+                                    <th className="py-1 px-2">Tuyến</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {activeRoutesList.slice(0, 40).map((rt, idx) => (
+                                    <tr key={idx}>
+                                      <td className="py-1 px-2 text-slate-700">{rt[0]}</td>
+                                      <td className="py-1 px-2 text-slate-700">{rt[1]}</td>
+                                      <td className="py-1 px-2 font-semibold text-ghn-navy">{rt[2]}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                            {urbanMap.length > 0 && (
+                              <div className="max-h-40 overflow-y-auto border border-slate-100 rounded">
+                                <table className="w-full text-left">
+                                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
+                                    <tr>
+                                      <th className="py-1 px-2">Quận/Huyện (Zone)</th>
+                                      <th className="py-1 px-2">Phân loại</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {urbanMap.slice(0, 40).map((um, idx) => (
+                                      <tr key={idx}>
+                                        <td className="py-1 px-2 text-slate-700">{um[0]}</td>
+                                        <td className="py-1 px-2 font-semibold text-slate-900">{um[1]}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        </details>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
+
+                  {/* Detailed Sample Verification Table (Always Visible — Matched + Mismatched Numbers & Routes) */}
+                  {liveVerification.samples.length > 0 && (() => {
+                    const allSamples = liveVerification.samples;
+                    const matchedCount = allSamples.filter((s) => s.isMatched).length;
+                    const mismatchCount = allSamples.length - matchedCount;
+                    const q = verifySearch.trim().toLowerCase();
+
+                    const filteredSamples = allSamples.filter((s) => {
+                      if (verifyFilter === 'matched' && !s.isMatched) return false;
+                      if (verifyFilter === 'mismatch' && s.isMatched) return false;
+                      if (!q) return true;
+                      return (
+                        s.maDH.toLowerCase().includes(q) ||
+                        s.routeLearned.toLowerCase().includes(q) ||
+                        s.routeInFile.toLowerCase().includes(q) ||
+                        s.tuTinh.toLowerCase().includes(q) ||
+                        s.denTinh.toLowerCase().includes(q) ||
+                        s.denQuan.toLowerCase().includes(q)
+                      );
+                    });
+                    const hasZoneCols = allSamples.some(
+                      (s) => s.vungDiInFile || s.vungDenInFile || s.vungDiLearned || s.vungDenLearned
+                    );
+
+                    return (
+                      <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="flex flex-wrap items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg text-[11px]">
+                            {(
+                              [
+                                { id: 'all', label: `Tất cả (${allSamples.length})` },
+                                { id: 'matched', label: `Đã khớp (${matchedCount})` },
+                                { id: 'mismatch', label: `Còn lệch (${mismatchCount})` },
+                              ] as const
+                            ).map((tab) => (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setVerifyFilter(tab.id)}
+                                className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors tabular-nums ${
+                                  verifyFilter === tab.id
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              value={verifySearch}
+                              onChange={(e) => setVerifySearch(e.target.value)}
+                              placeholder="Tìm Mã ĐH, Tuyến, Tỉnh..."
+                              className="pl-8 pr-3 py-1.5 border border-slate-300 rounded-lg text-xs w-56 bg-white focus:outline-none focus:border-ghn-orange"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 sticky top-0 z-10">
+                              <tr>
+                                <th className="py-2 px-3">Mã ĐH &amp; Hành trình</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">KL (g / kg)</th>
+                                {hasZoneCols && <th className="py-2 px-3 whitespace-nowrap">Vùng (Học / File)</th>}
+                                <th className="py-2 px-3 whitespace-nowrap">Tuyến (Học / File)</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Phí Giao (Học / File)</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">VSVX (Học / File)</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Tổng (Học / File)</th>
+                                <th className="py-2 px-3 text-right whitespace-nowrap">Kết quả / Lệch</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {filteredSamples.length === 0 ? (
+                                <tr>
+                                  <td
+                                    colSpan={hasZoneCols ? 8 : 7}
+                                    className="py-8 text-center text-slate-500"
+                                  >
+                                    Không có đơn hàng nào khớp bộ lọc hiện tại.
+                                  </td>
+                                </tr>
+                              ) : (
+                                filteredSamples.map((s) => (
+                                  <tr
+                                    key={s.maDH}
+                                    className={
+                                      s.isMatched ? 'hover:bg-slate-50' : 'bg-rose-50/40 hover:bg-rose-50/70'
+                                    }
+                                  >
+                                    <td className="py-2 px-3 align-top">
+                                      <div className="font-mono font-bold text-slate-900 whitespace-nowrap">
+                                        {s.maDH}
+                                      </div>
+                                      {(s.tuTinh || s.denTinh || s.denQuan) && (
+                                        <div className="text-[11px] text-slate-500 truncate max-w-[220px]">
+                                          {s.tuTinh || '?'} → {s.denTinh || '?'}
+                                          {s.denQuan ? ` (${s.denQuan})` : ''}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap align-top">
+                                      <div className="text-slate-900">{formatNum(s.weightGrams)}g</div>
+                                      <div className="text-[11px] text-slate-500">{s.billedKg}kg</div>
+                                    </td>
+                                    {hasZoneCols && (
+                                      <td className="py-2 px-3 text-[11px] whitespace-nowrap align-top text-slate-700">
+                                        <div>
+                                          {s.vungDiLearned || '?'} → {s.vungDenLearned || '?'}
+                                        </div>
+                                        {(s.vungDiInFile || s.vungDenInFile) && (
+                                          <div className="text-slate-500">
+                                            File: {s.vungDiInFile || '?'} → {s.vungDenInFile || '?'}
+                                          </div>
+                                        )}
+                                      </td>
+                                    )}
+                                    <td className="py-2 px-3 whitespace-nowrap align-top">
+                                      <div
+                                        className={`font-semibold ${
+                                          s.routeMatched ? 'text-ghn-navy' : 'text-rose-700'
+                                        }`}
+                                      >
+                                        {s.routeLearned || '—'}
+                                      </div>
+                                      {s.routeInFile && (
+                                        <div className="text-[11px] text-slate-500">
+                                          File: {s.routeInFile}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap align-top">
+                                      <span className="font-semibold text-slate-900">
+                                        {formatNum(s.phiGiaoLearned)}
+                                      </span>
+                                      <span className="text-slate-400 mx-1">/</span>
+                                      <span className="text-slate-600">{formatNum(s.phiGiaoInFile)}</span>
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap align-top text-slate-700">
+                                      {formatNum(s.phiVsvxLearned)} / {formatNum(s.phiVsvxInFile)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap align-top">
+                                      <span className="font-bold text-slate-900">
+                                        {formatNum(s.tongCuocLearned)}
+                                      </span>
+                                      <span className="text-slate-400 mx-1">/</span>
+                                      <span className="text-slate-600">{formatNum(s.tongCuocInFile)}</span>
+                                    </td>
+                                    <td className="py-2 px-3 text-right align-top whitespace-nowrap">
+                                      {s.isMatched ? (
+                                        <span className="text-emerald-700 font-bold">Khớp</span>
+                                      ) : (
+                                        <div>
+                                          <div className="font-mono tabular-nums font-bold text-rose-600">
+                                            {s.diff > 0 ? `+${formatNum(s.diff)}` : formatNum(s.diff)}
+                                          </div>
+                                          <div className="text-[11px] text-rose-700">
+                                            {s.reasons.join(' · ')}
+                                          </div>
+                                        </div>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               )}
             </div>

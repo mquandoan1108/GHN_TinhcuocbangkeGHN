@@ -50,6 +50,7 @@ export interface WorkbookInspection {
   sheets: SheetSummary[];
   defaultMapping: SheetRoleMapping;
   extraUnmappedSheets: string[];
+  isBinaryXlsb?: boolean;
 }
 
 export interface DetectedFormulaColumn {
@@ -59,6 +60,7 @@ export interface DetectedFormulaColumn {
   canonicalKey: string;
   sampleFormula: string;
   isPostRawZone: boolean;
+  uncachedFormula?: boolean;
   isActiveSelected?: boolean;
   overrodeColLetter?: string;
 }
@@ -69,7 +71,37 @@ export interface SampleOrderRow extends RawOrderRow {
   _fileVungDi?: string;
   _fileVungDen?: string;
   _hasFormulaTuyen?: boolean;
+  _userSelectedTuyen?: boolean;
   _source?: 'joined' | 'data_bi' | 'bk';
+}
+
+export interface SampleOrderVerificationRow {
+  maDH: string;
+  tuTinh: string;
+  denTinh: string;
+  denQuan: string;
+  routeLearned: string;
+  routeInFile: string;
+  routeMatched: boolean;
+  vungDiLearned: string;
+  vungDiInFile: string;
+  vungDenLearned: string;
+  vungDenInFile: string;
+  weightGrams: number;
+  billedKg: number;
+  phiGiaoLearned: number;
+  phiGiaoInFile: number;
+  phiVsvxLearned: number;
+  phiVsvxInFile: number;
+  phiTraHangLearned: number;
+  phiTraHangInFile: number;
+  phiKhaiGiaLearned: number;
+  phiKhaiGiaInFile: number;
+  tongCuocLearned: number;
+  tongCuocInFile: number;
+  diff: number;
+  isMatched: boolean;
+  reasons: string[];
 }
 
 export interface SampleVerificationMismatch {
@@ -106,6 +138,7 @@ export interface VerificationResult {
   sampleSurchargeMatch: number;
   verificationTarget?: 'fee' | 'total' | 'skipped';
   mismatches: SampleVerificationMismatch[];
+  samples: SampleOrderVerificationRow[];
 }
 
 export interface ColumnProbeDiagnostic {
@@ -116,6 +149,7 @@ export interface ColumnProbeDiagnostic {
   colLetter?: string;
   rawHeader?: string;
   hasFormula: boolean;
+  sampleFormula?: string;
   nonEmptySampleCount: number;
   nonZeroSampleCount: number;
   uncachedFormula: boolean;
@@ -164,6 +198,12 @@ export interface LearnedTariffAnalysis {
   };
   detectedFormulaColumns: DetectedFormulaColumn[];
   dataBiDiagnostic?: DataBiDiagnostic;
+  matchedSamples?: SampleOrderVerificationRow[];
+  learnedRuleSummary?: {
+    routeRule: string;
+    weightRule: string;
+    priceRule: string;
+  };
   formulaSamples: {
     vungFormula?: string;
     routeFormula?: string;
@@ -243,13 +283,19 @@ function parseNum(val: unknown): number {
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
   const s = String(val ?? '').trim();
   if (!s) return 0;
-  // Handle Vietnamese/English formatted numbers cleanly
-  const cleaned = s.replace(/\s+/g, '').replace(/đ|vnđ|vnd/gi, '');
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+  // Handle Vietnamese/English formatted numbers & rate suffixes cleanly
+  const cleaned = s
+    .replace(/\s+/g, '')
+    .replace(/\/(?:kg|g|gr|đơn|don|kien)$/i, '')
+    .replace(/(?:vnđ|vnd|đ|kg|gr|gram|g)$/i, '');
+  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
     return Number(cleaned.replace(/,/g, '')) || 0;
   }
-  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
     return Number(cleaned.replace(/\./g, '').replace(',', '.')) || 0;
+  }
+  if (/^-?\d+,\d{1,2}$/.test(cleaned)) {
+    return Number(cleaned.replace(',', '.')) || 0;
   }
   const fallback = Number(cleaned.replace(/,/g, ''));
   return Number.isFinite(fallback) ? fallback : 0;
@@ -265,21 +311,23 @@ function getSheetDimensions(
   let maxCol = range.e.c;
   if (dense) {
     if (dense.length - 1 > maxRow) maxRow = dense.length - 1;
-    for (let r = 0; r < Math.min(dense.length, 300); r++) {
+    for (let r = 0; r < Math.min(dense.length, 500); r++) {
       if (dense[r] && dense[r].length - 1 > maxCol) {
         maxCol = dense[r].length - 1;
       }
     }
   }
-  return { maxRow: Math.max(0, maxRow), maxCol: Math.min(Math.max(0, maxCol), 250) };
+  return { maxRow: Math.max(0, maxRow), maxCol: Math.min(Math.max(0, maxCol), 400) };
 }
 
 function looksLikeZoneOrProvinceLabel(text: string): boolean {
   const t = text.trim();
   if (!t || t.length > 45) return false;
   if (!Number.isNaN(Number(t))) return false;
-  if (/^(vùng|vung|zone|kv|khu vực)\s*[0-9a-zA-Z]+$/i.test(t)) return true;
-  if (/^(hồ chí minh|hcm|tp\.?\s*hcm|hà nội|hn|đà nẵng|dn|cần thơ|hải phòng)$/i.test(t)) {
+  if (/^(vùng|vung|zone|kv|khu vực|miền|mien)\s*[0-9a-zA-ZÀ-ỹ\s-]*$/i.test(t) && t.length <= 28) {
+    return true;
+  }
+  if (/^(hồ chí minh|hcm|tp\.?\s*hcm|hà nội|hn|tp\.?\s*hn|đà nẵng|dn|cần thơ|hải phòng|bắc|trung|nam)$/i.test(t)) {
     return true;
   }
   const key = getProvinceCanonicalKey(t);
@@ -354,13 +402,35 @@ function collectSampleHeadersAndFormulas(ws: XLSX.WorkSheet): {
   const seenFormulaCols = new Set<number>();
 
   const scanRows = Math.min(maxRow, 50);
+  const tableColFormulas = (ws as unknown as { '!tableColFormulas'?: Record<string, string> })[
+    '!tableColFormulas'
+  ];
+  const resolveCellFormulaText = (cell: XLSX.CellObject | undefined): string => {
+    if (!cell) return '';
+    if (cell.f && String(cell.f).trim()) return String(cell.f).trim().replace(/^=/, '');
+    if (cell.F) {
+      try {
+        const anchor = XLSX.utils.decode_range(cell.F).s;
+        const anchorCell = readCellObj(ws, dense, anchor.r, anchor.c);
+        if (anchorCell?.f && String(anchorCell.f).trim()) {
+          return String(anchorCell.f).trim().replace(/^=/, '');
+        }
+      } catch {
+        // fallback below
+      }
+      return `ARRAY(${cell.F})`;
+    }
+    return '';
+  };
+
   for (let r = 0; r <= scanRows; r++) {
     const rowStrs: string[] = [];
     for (let c = 0; c <= maxCol; c++) {
       const cell = readCellObj(ws, dense, r, c);
-      if (cell?.f && !seenFormulaCols.has(c)) {
+      const fTxt = resolveCellFormulaText(cell);
+      if (fTxt && !seenFormulaCols.has(c)) {
         seenFormulaCols.add(c);
-        const entry = `${XLSX.utils.encode_col(c)}${r + 1}: =${cell.f}`;
+        const entry = `${XLSX.utils.encode_col(c)}${r + 1}: =${fTxt}`;
         if (c >= 41) {
           if (postRawFormulas.length < 8) postRawFormulas.push(entry);
         } else {
@@ -379,6 +449,11 @@ function collectSampleHeadersAndFormulas(ws: XLSX.WorkSheet): {
   }
 
   const combinedFormulas = [...postRawFormulas, ...earlyFormulas].slice(0, 10);
+  if (combinedFormulas.length === 0 && tableColFormulas) {
+    for (const [colHdr, fStr] of Object.entries(tableColFormulas).slice(0, 6)) {
+      combinedFormulas.push(`${colHdr}: =${fStr}`);
+    }
+  }
 
   return {
     rowCount: maxRow + 1,
@@ -390,8 +465,259 @@ function collectSampleHeadersAndFormulas(ws: XLSX.WorkSheet): {
   };
 }
 
+function unescapeXmlEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function shiftXmlCellRefs(formula: string, dR: number, dC: number): string {
+  if (dR === 0 && dC === 0) return formula;
+  let out = '';
+  let inQuote = false;
+  let i = 0;
+  while (i < formula.length) {
+    const ch = formula[i];
+    if (ch === '"') {
+      inQuote = !inQuote;
+      out += ch;
+      i++;
+      continue;
+    }
+    if (!inQuote) {
+      const slice = formula.slice(i);
+      const m = slice.match(/^(\$?)([A-Z]{1,3})(\$?)(\d{1,7})(?![A-Za-z0-9_(])/);
+      if (m && (i === 0 || !/[A-Za-z0-9_]/.test(formula[i - 1]))) {
+        const colAbs = m[1] === '$';
+        const colStr = m[2];
+        const rowAbs = m[3] === '$';
+        const rowNum = parseInt(m[4], 10);
+        const colIdx = XLSX.utils.decode_col(colStr);
+        const newColIdx = colAbs ? colIdx : Math.max(0, colIdx + dC);
+        const newRowNum = rowAbs ? rowNum : Math.max(1, rowNum + dR);
+        out += `${colAbs ? '$' : ''}${XLSX.utils.encode_col(newColIdx)}${rowAbs ? '$' : ''}${newRowNum}`;
+        i += m[0].length;
+        continue;
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function decodeCfbEntryText(cfb: unknown, paths: string[]): string {
+  for (const p of paths) {
+    try {
+      const entry = XLSX.CFB.find(cfb, p);
+      if (entry?.content) {
+        const bytes = entry.content instanceof Uint8Array ? entry.content : new Uint8Array(entry.content);
+        return new TextDecoder('utf-8').decode(bytes);
+      }
+    } catch {
+      // try next path
+    }
+  }
+  return '';
+}
+
+function hydrateMissingXmlFormulasFromXlsx(data: Uint8Array, wb: XLSX.WorkBook): void {
+  if (!XLSX.CFB) return;
+  let cfb: unknown;
+  try {
+    cfb = XLSX.CFB.read(data, { type: 'array' });
+  } catch {
+    return;
+  }
+  if (!cfb) return;
+
+  const workbookXml = decodeCfbEntryText(cfb, ['/xl/workbook.xml', 'xl/workbook.xml']);
+  const wbRelsXml = decodeCfbEntryText(cfb, ['/xl/_rels/workbook.xml.rels', 'xl/_rels/workbook.xml.rels']);
+  if (!workbookXml || !wbRelsXml) return;
+
+  const relTargets = new Map<string, string>();
+  const relRe = /<Relationship\b([^>]+?)\/?>/g;
+  let rm: RegExpExecArray | null;
+  while ((rm = relRe.exec(wbRelsXml)) !== null) {
+    const attrs = rm[1];
+    const idM = attrs.match(/\bId=["']([^"']+)["']/);
+    const tgtM = attrs.match(/\bTarget=["']([^"']+)["']/);
+    if (idM && tgtM) {
+      let tgt = tgtM[1].replace(/^\/+/, '');
+      if (!tgt.startsWith('xl/')) tgt = `xl/${tgt.replace(/^\.\//, '')}`;
+      relTargets.set(idM[1], `/${tgt}`);
+    }
+  }
+
+  const sheetXmlByName = new Map<string, string>();
+  const sheetTagRe = /<sheet\b([^>]+?)\/?>/g;
+  let sm: RegExpExecArray | null;
+  while ((sm = sheetTagRe.exec(workbookXml)) !== null) {
+    const attrs = sm[1];
+    const nameM = attrs.match(/\bname=["']([^"']+)["']/);
+    const ridM = attrs.match(/\b(?:r:)?id=["']([^"']+)["']/);
+    if (nameM && ridM) {
+      const sheetName = unescapeXmlEntities(nameM[1]);
+      const targetPath = relTargets.get(ridM[1]);
+      if (targetPath) sheetXmlByName.set(sheetName, targetPath);
+    }
+  }
+
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName];
+    const xmlPath = sheetXmlByName.get(sheetName);
+    if (!ws || !xmlPath) continue;
+
+    const sheetXml = decodeCfbEntryText(cfb, [xmlPath, xmlPath.slice(1)]);
+    if (!sheetXml) continue;
+
+    const dense = getDense(ws);
+    const setCellFormula = (r0: number, c0: number, formula: string) => {
+      const cleanF = formula.replace(/^_xlfn\./gi, '').trim();
+      if (!cleanF) return;
+      if (dense) {
+        if (!dense[r0]) dense[r0] = [];
+        const existing = dense[r0][c0];
+        if (existing) {
+          if (!existing.f) existing.f = cleanF;
+        } else {
+          dense[r0][c0] = { t: 'z', f: cleanF };
+        }
+      } else {
+        const addr = XLSX.utils.encode_cell({ r: r0, c: c0 });
+        const existing = ws[addr] as XLSX.CellObject | undefined;
+        if (existing) {
+          if (!existing.f) existing.f = cleanF;
+        } else {
+          ws[addr] = { t: 'z', f: cleanF };
+        }
+      }
+    };
+
+    // Fast path: only parse rows if the sheet XML actually contains <f or <x:f tags
+    if (/<(?:\w+:)?f[\s>/]/.test(sheetXml)) {
+      const sharedf = new Map<string, { formula: string; baseR: number; baseC: number }>();
+      const arrayRanges: { range: XLSX.Range; formula: string }[] = [];
+      const rowRe = /<(?:\w+:)?row\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?row>/g;
+      let rowM: RegExpExecArray | null;
+      let currentR0 = -1;
+
+      while ((rowM = rowRe.exec(sheetXml)) !== null) {
+        const rowAttrs = rowM[1];
+        const rAttr = rowAttrs.match(/\br=["'](\d+)["']/);
+        currentR0 = rAttr ? parseInt(rAttr[1], 10) - 1 : currentR0 + 1;
+        if (currentR0 < 0) continue;
+
+        const rowBody = rowM[2];
+        if (!/<(?:\w+:)?f[\s>/]/.test(rowBody)) continue;
+
+        const cellRe = /<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
+        let cellM: RegExpExecArray | null;
+        let currentC0 = -1;
+
+        while ((cellM = cellRe.exec(rowBody)) !== null) {
+          const cAttrs = cellM[1];
+          const cBody = cellM[2] || '';
+          const cRefM = cAttrs.match(/\br=["']([A-Z]{1,3}\d+)["']/);
+          if (cRefM) {
+            const decoded = XLSX.utils.decode_cell(cRefM[1]);
+            currentC0 = decoded.c;
+          } else {
+            currentC0++;
+          }
+          if (currentC0 < 0) continue;
+
+          if (!/<(?:\w+:)?f[\s>/]/.test(cBody)) continue;
+
+          const fFullM = cBody.match(/<(?:\w+:)?f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?f>)/);
+          if (!fFullM) continue;
+          const fAttrs = fFullM[1] || '';
+          const rawF = fFullM[2] ? unescapeXmlEntities(fFullM[2]).trim() : '';
+          const typeM = fAttrs.match(/\bt=["']([^"']+)["']/);
+          const fType = typeM ? typeM[1] : '';
+          const siM = fAttrs.match(/\bsi=["']([^"']+)["']/);
+          const refM = fAttrs.match(/\bref=["']([^"']+)["']/);
+
+          let resolvedFormula = rawF;
+          if (fType === 'shared' && siM) {
+            const si = siM[1];
+            if (rawF) {
+              sharedf.set(si, { formula: rawF, baseR: currentR0, baseC: currentC0 });
+            } else {
+              const master = sharedf.get(si);
+              if (master) {
+                resolvedFormula = shiftXmlCellRefs(
+                  master.formula,
+                  currentR0 - master.baseR,
+                  currentC0 - master.baseC
+                );
+              }
+            }
+          } else if (fType === 'array' && refM && rawF) {
+            try {
+              arrayRanges.push({ range: XLSX.utils.decode_range(refM[1]), formula: rawF });
+            } catch {
+              // ignore bad range
+            }
+          }
+
+          if (resolvedFormula) {
+            setCellFormula(currentR0, currentC0, resolvedFormula);
+          }
+        }
+      }
+
+      for (const ar of arrayRanges) {
+        const maxFillRow = Math.min(ar.range.e.r, ar.range.s.r + 50);
+        for (let rr = ar.range.s.r; rr <= maxFillRow; rr++) {
+          for (let cc = ar.range.s.c; cc <= ar.range.e.c; cc++) {
+            setCellFormula(rr, cc, ar.formula);
+          }
+        }
+      }
+    }
+
+    // Read Excel Table calculatedColumnFormula definitions (xl/worksheets/_rels/sheetN.xml.rels -> xl/tables/tableM.xml)
+    const fileBase = xmlPath.split('/').pop() || '';
+    const sheetRelsPath = `/xl/worksheets/_rels/${fileBase}.rels`;
+    const sheetRelsXml = decodeCfbEntryText(cfb, [sheetRelsPath, sheetRelsPath.slice(1)]);
+    if (sheetRelsXml) {
+      const tableFormulas: Record<string, string> = {};
+      const tblRelRe = /<Relationship\b([^>]+?)\/?>/g;
+      let trM: RegExpExecArray | null;
+      while ((trM = tblRelRe.exec(sheetRelsXml)) !== null) {
+        const attrs = trM[1];
+        const tgtM = attrs.match(/\bTarget=["']([^"']*tables\/[^"']+)["']/i);
+        if (!tgtM) continue;
+        const tblPath = `/xl/${tgtM[1].replace(/^\/+/, '').replace(/^(?:\.\.\/)+/, '').replace(/^xl\//, '')}`;
+        const tblXml = decodeCfbEntryText(cfb, [tblPath, tblPath.slice(1)]);
+        if (!tblXml) continue;
+        const colRe = /<tableColumn\b([^>]*?)>([\s\S]*?)<\/tableColumn>/g;
+        let cm: RegExpExecArray | null;
+        while ((cm = colRe.exec(tblXml)) !== null) {
+          const colNameM = cm[1].match(/\bname=["']([^"']+)["']/);
+          const calcM = cm[2].match(/<calculatedColumnFormula[^>]*>([\s\S]*?)<\/calculatedColumnFormula>/);
+          if (colNameM && calcM && calcM[1].trim()) {
+            tableFormulas[unescapeXmlEntities(colNameM[1]).trim()] = unescapeXmlEntities(
+              calcM[1]
+            ).trim();
+          }
+        }
+      }
+      if (Object.keys(tableFormulas).length > 0) {
+        (ws as unknown as { '!tableColFormulas'?: Record<string, string> })['!tableColFormulas'] =
+          tableFormulas;
+      }
+    }
+  }
+}
+
 export function inspectTariffWorkbook(buffer: ArrayBuffer, fileName: string): WorkbookInspection {
   const data = new Uint8Array(buffer);
+  const isBinaryXlsb = /\.xlsb$/i.test(fileName);
   const wb = XLSX.read(data, {
     type: 'array',
     dense: true,
@@ -400,6 +726,9 @@ export function inspectTariffWorkbook(buffer: ArrayBuffer, fileName: string): Wo
     cellHTML: false,
     cellNF: false,
   });
+  if (!isBinaryXlsb) {
+    hydrateMissingXmlFormulasFromXlsx(data, wb);
+  }
 
   const sheets: SheetSummary[] = [];
   const defaultMapping: SheetRoleMapping = {
@@ -502,7 +831,7 @@ export function inspectTariffWorkbook(buffer: ArrayBuffer, fileName: string): Wo
       confidence = 'medium';
       reason = 'Phát hiện bảng ánh xạ Tỉnh → Vùng';
     } else if (
-      stats.headers.some((h) => /min|kg|<=|>=|trên|dưới/i.test(h)) &&
+      stats.headers.some((h) => /min|kg|<=|>=|trên|dưới|\d+\s*[-–]\s*\d+/i.test(h)) &&
       (joinedHeaders.includes('tuyen') ||
         joinedHeaders.includes('loaihinh') ||
         joinedHeaders.includes('route') ||
@@ -543,11 +872,16 @@ export function inspectTariffWorkbook(buffer: ArrayBuffer, fileName: string): Wo
     sheets,
     defaultMapping,
     extraUnmappedSheets,
+    isBinaryXlsb: /\.xlsb$/i.test(fileName),
   };
 }
 
 function parseNumberTokens(text: string): number[] {
-  const matches = text.replace(/,/g, '.').match(/\d+(?:\.\d+)?/g);
+  // Preserve thousands-grouped numbers like 1,000 or 20,000 while converting decimal commas like 0,5 -> 0.5
+  const normalized = text
+    .replace(/(\d{1,3}(?:,\d{3})+)(?!\d)/g, (m) => m.replace(/,/g, ''))
+    .replace(/(\d+),(\d{1,2})(?!\d)/g, '$1.$2');
+  const matches = normalized.match(/\d+(?:\.\d+)?/g);
   if (!matches) return [];
   return matches.map((m) => Number(m)).filter((n) => !Number.isNaN(n));
 }
@@ -561,22 +895,29 @@ export function parseWeightBracketHeader(
   if (!header) return null;
   const lower = header.toLowerCase();
 
-  // Ignore purely descriptive / non-bracket columns
+  // Ignore purely descriptive / leadtime / non-bracket columns
   if (
     /^(tuyến|tuyen|mã tuyến|mô tả|diễn giải|loại hình|khu vực|route|stt|ghi chú|đơn vị|dvt|nội dung)$/i.test(
       lower
-    )
+    ) ||
+    /(ngày|ngay|giờ|gio|leadtime|toàn trình|toan trinh|cam kết|cam ket|kpi|thời gian|thoi gian|\bsla\b|\bvat\b)/i.test(
+      lower
+    ) ||
+    (/^(vùng|vung|zone|khu vực|khuvuc|tuyến|tuyen)\s*\d+$/i.test(lower) &&
+      !/\bkg\b|\bg\b|\bgram\b|<=|>=|<|>|min/i.test(lower))
   ) {
     return null;
   }
 
-  const nums = parseNumberTokens(header);
+  // Strip parenthetical per-step notes like "(+1kg)", "(+1,000g)", "(mỗi 1kg)" before parsing range bounds
+  const rangeText = header.replace(/\(\s*(?:\+|mỗi|moi|tiếp|tiep|add)[^)]*\)/gi, ' ').trim();
+  const nums = parseNumberTokens(rangeText);
   const id = `b_${colIndex}_${normToken(header).slice(0, 14) || 'col'}`;
 
   // "Mỗi kg tiếp theo" / "Vượt mốc" (no explicit number or explicit "+1 kg" / "mỗi kg")
   if (
     (nums.length === 0 && /(tiếp theo|vượt|phát sinh|per\s*kg|đơn giá|cước vượt)/i.test(lower)) ||
-    (/(mỗi\s*kg|1\s*kg\s*tiếp|kg\s*tiếp\s*theo|\+\s*1\s*kg)/i.test(lower) && nums.length <= 1)
+    (/(mỗi\s*kg|1\s*kg\s*tiếp|kg\s*tiếp\s*theo|\+\s*1\s*kg)/i.test(lower) && nums.length <= 1 && !/trên|trở lên|vượt|>=|≥|>/i.test(lower))
   ) {
     return {
       id,
@@ -593,24 +934,24 @@ export function parseWeightBracketHeader(
   // Explicit "Min X kg" or "Mức min <= X kg" or "Đến X kg" or "<= X kg" or "Dưới X kg"
   if (
     /\bmin\b|tối thiểu|mức đầu|khởi điểm|^(<=|≤|<|đến|dưới)\s*\d/i.test(lower) ||
-    (!prevBracket && nums.length === 1 && !/^(>|>=|≥|trên|từ)\s*/i.test(lower))
+    (!prevBracket && nums.length === 1 && !/^(>|>=|≥|trên|từ|\+)\s*/i.test(lower))
   ) {
     const upper = nums[nums.length - 1];
     const isStrictLess = /(dưới|<)(?!=)/i.test(lower) && !/<=|≤|min/i.test(lower);
     return {
       id,
       label: header,
-      minKg: 0,
+      minKg: prevBracket?.maxKg ?? 0,
       maxKg: upper,
       maxInclusive: !isStrictLess,
       rateType: 'flat',
     };
   }
 
-  // Open upper bound: "Trên 300kg", ">= 300kg", "> 300kg", "Từ 300kg trở lên", "300kg+"
+  // Open upper bound: "Trên 300kg", "Trên 2kg (+1kg)", ">= 300kg", "> 300kg", "Từ 300kg trở lên", "300kg+", ">15"
   if (
     nums.length === 1 &&
-    (/trên|trở lên|\+|>=|≥|>/i.test(lower) || /^từ\s*\d/i.test(lower))
+    (/trên|trở lên|vượt|\+|>=|≥|>/i.test(lower) || /^từ\s*\d/i.test(lower))
   ) {
     const lowerVal = nums[0];
     return {
@@ -623,10 +964,20 @@ export function parseWeightBracketHeader(
     };
   }
 
-  // Range: "0 - 2kg", "20kg - 100kg", ">20 - 100kg", "100kg - dưới 300kg", "Từ 5 đến 20kg"
+  // Range: "0 - 2kg", "20kg - 100kg", ">20 - 100kg", "100kg - dưới 300kg", "3 - <15", "3-15"
   if (nums.length >= 2) {
     const low = nums[0];
     const high = nums[1];
+    if (high < low && /trên|trở lên|vượt|>/i.test(lower)) {
+      return {
+        id,
+        label: header,
+        minKg: low,
+        maxKg: null,
+        maxInclusive: true,
+        rateType: 'per_kg',
+      };
+    }
     const isStrictLess = /dưới|</i.test(lower) && !/<=|≤/i.test(lower);
     const isFirstZeroBracket = low === 0 && !prevBracket;
     return {
@@ -639,7 +990,7 @@ export function parseWeightBracketHeader(
     };
   }
 
-  // Fallback single number column
+  // Fallback single number column (e.g. "2", "3", "15", "2000", "15000" missing "kg")
   return {
     id,
     label: header,
@@ -650,9 +1001,155 @@ export function parseWeightBracketHeader(
   };
 }
 
+function finalizeParsedBracketsAndPrices(
+  brackets: WeightBracket[],
+  prices: PriceTier[],
+  bracketColIdxById: Map<string, number>,
+  warnings: string[]
+): {
+  brackets: WeightBracket[];
+  prices: PriceTier[];
+  bracketColIdxById: Map<string, number>;
+  warnings: string[];
+} {
+  // Auto-normalize gram-based bracket headers (e.g. <=1000, <=2000, 3000-15000, >=15000 without 'kg')
+  const nonNullBounds = brackets
+    .flatMap((b) => [b.minKg, b.maxKg ?? 0])
+    .filter((v) => v > 0);
+  const allLookLikeGrams =
+    nonNullBounds.length > 0 &&
+    nonNullBounds.every((v) => v >= 500) &&
+    brackets.every((b) => !/\bkg\b|\btấn\b|\bton\b/i.test(b.label));
+  if (allLookLikeGrams) {
+    for (const b of brackets) {
+      b.minKg = Number((b.minKg / 1000).toFixed(3));
+      if (b.maxKg !== null && b.maxKg !== undefined) {
+        b.maxKg = Number((b.maxKg / 1000).toFixed(3));
+      }
+    }
+  }
+
+  if (prices.length === 0) {
+    warnings.push('Tìm thấy tiêu đề khung cân nặng nhưng không đọc được dòng đơn giá nào.');
+  } else if (brackets.length >= 2) {
+    // Infer flat vs per_kg across ALL bracket columns using price magnitudes
+    const avgs = brackets.map((b) => {
+      const vals = prices.map((p) => p.bracketPrices?.[b.id] || 0).filter((v) => v > 0);
+      return vals.length > 0 ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+    });
+    for (let i = 0; i < brackets.length; i++) {
+      const avg = avgs[i];
+      if (avg <= 0) continue;
+      const hasMuchSmallerNext = avgs
+        .slice(i + 1)
+        .some((nextAvg) => nextAvg > 0 && nextAvg < avg * 0.45 && nextAvg < 25000);
+      if (avg >= 12000 && hasMuchSmallerNext) {
+        brackets[i].rateType = 'flat';
+      } else if (i > 0 && brackets[i - 1].rateType === 'flat' && avg >= avgs[i - 1] && avg >= 15000) {
+        const hasSmallerLater = avgs
+          .slice(i + 1)
+          .some((nextAvg) => nextAvg > 0 && nextAvg < 20000);
+        if (hasSmallerLater) brackets[i].rateType = 'flat';
+      }
+    }
+
+    // Link consecutive flat-base + per_kg excess pairs when multiple base segments exist
+    for (let i = 0; i < brackets.length; i++) {
+      if (brackets[i].rateType === 'per_kg' && i > 0) {
+        let baseIdx = -1;
+        for (let j = i - 1; j >= 0; j--) {
+          if (brackets[j].rateType === 'flat') {
+            baseIdx = j;
+            break;
+          }
+        }
+        if (baseIdx !== -1) {
+          const baseB = brackets[baseIdx];
+          if (baseIdx > 0 && brackets[baseIdx - 1].rateType === 'per_kg') {
+            const anchorKg = baseB.maxKg ?? baseB.minKg;
+            baseB.minKg = anchorKg;
+            baseB.maxKg = anchorKg;
+            baseB.maxInclusive = true;
+            brackets[i].minKg = anchorKg;
+          }
+          brackets[i].baseBracketId = baseB.id;
+          brackets[i].baseWeightKg = baseB.maxKg ?? baseB.minKg;
+        }
+      }
+    }
+  }
+
+  return { brackets, prices, bracketColIdxById, warnings };
+}
+
+function parseTransposedPriceSheet(
+  ws: XLSX.WorkSheet,
+  dense: (XLSX.CellObject | undefined)[][] | null,
+  maxRow: number,
+  maxCol: number,
+  resolveMerge: (r: number, c: number) => [number, number]
+): {
+  brackets: WeightBracket[];
+  prices: PriceTier[];
+  bracketColIdxById: Map<string, number>;
+  warnings: string[];
+} | null {
+  for (let r = 0; r <= Math.min(maxRow, 20); r++) {
+    for (let labelCol = 0; labelCol <= Math.min(maxCol, 4); labelCol++) {
+      const routeCols: { colIdx: number; code: string }[] = [];
+      for (let c = labelCol + 1; c <= Math.min(maxCol, 40); c++) {
+        const directCell = readCellObj(ws, dense, r, c);
+        const directTxt = String(directCell?.v ?? directCell?.w ?? '').trim();
+        const txt = directTxt || String(readCellVal(ws, dense, r, c, resolveMerge) ?? '').trim();
+        if (!txt) continue;
+        if (!directTxt && routeCols.some((rc) => rc.code === txt)) continue;
+        if (/^(ghi chú|lưu ý|note|mô tả|diễn giải|đơn vị|dvt)$/i.test(txt)) continue;
+        routeCols.push({ colIdx: c, code: txt });
+      }
+      if (routeCols.length < 2) continue;
+
+      const parsedRows: { rowIdx: number; bracket: WeightBracket; vals: number[] }[] = [];
+      let prevB: WeightBracket | undefined;
+      for (let rr = r + 1; rr <= Math.min(maxRow, r + 40); rr++) {
+        const lbl = String(readCellVal(ws, dense, rr, labelCol, resolveMerge) ?? '').trim();
+        if (!lbl || /^(tổng|ghi chú|lưu ý|note)/i.test(lbl)) continue;
+        const b = parseWeightBracketHeader(lbl, rr, prevB);
+        if (!b) continue;
+        const vals = routeCols.map((rc) => parseNum(readCellVal(ws, dense, rr, rc.colIdx)));
+        if (vals.some((v) => v > 0)) {
+          parsedRows.push({ rowIdx: rr, bracket: b, vals });
+          prevB = b;
+        }
+      }
+      if (parsedRows.length >= 2) {
+        const brackets = parsedRows.map((pr) => pr.bracket);
+        const bracketColIdxById = new Map<string, number>();
+        const prices: PriceTier[] = routeCols.map((rc, rIdx) => {
+          const bracketPrices: Record<string, number> = {};
+          for (const pr of parsedRows) {
+            bracketPrices[pr.bracket.id] = pr.vals[rIdx] || 0;
+          }
+          return {
+            code: rc.code,
+            name: rc.code,
+            min20: bracketPrices[brackets[0]?.id] || 0,
+            t20_100: bracketPrices[brackets[1]?.id] || 0,
+            t100_300: bracketPrices[brackets[2]?.id] || 0,
+            t300: bracketPrices[brackets[3]?.id] || 0,
+            bracketPrices,
+          };
+        });
+        return finalizeParsedBracketsAndPrices(brackets, prices, bracketColIdxById, []);
+      }
+    }
+  }
+  return null;
+}
+
 function parsePriceSheet(ws: XLSX.WorkSheet): {
   brackets: WeightBracket[];
   prices: PriceTier[];
+  bracketColIdxById: Map<string, number>;
   warnings: string[];
 } {
   const dense = getDense(ws);
@@ -686,10 +1183,15 @@ function parsePriceSheet(ws: XLSX.WorkSheet): {
         (tok === 'tuyen' ||
           tok === 'matuyen' ||
           tok === 'route' ||
+          tok === 'routecode' ||
           tok === 'loaihinh' ||
+          tok === 'loaituyen' ||
           tok === 'khuvuc' ||
           tok === 'tuyendung' ||
-          tok.includes('tentuyen'))
+          tok === 'tuyenduong' ||
+          tok === 'phamvi' ||
+          tok.includes('tentuyen') ||
+          tok.includes('tuyenvanchuyen'))
       ) {
         candidateRouteCol = c;
         continue;
@@ -752,11 +1254,18 @@ function parsePriceSheet(ws: XLSX.WorkSheet): {
   }
 
   if (headerRow === -1 || bracketCols.length === 0) {
+    const transposed = parseTransposedPriceSheet(ws, dense, maxRow, maxCol, resolveMerge);
+    if (transposed && transposed.prices.length > 0) {
+      return transposed;
+    }
     warnings.push('Không tìm thấy cấu trúc cột khung cân nặng rõ ràng trong sheet Price.');
-    return { brackets: [], prices: [], warnings };
+    return { brackets: [], prices: [], bracketColIdxById: new Map(), warnings };
   }
 
   const brackets = bracketCols.map((b) => b.bracket);
+  const bracketColIdxById = new Map<string, number>();
+  bracketCols.forEach((bc) => bracketColIdxById.set(bc.bracket.id, bc.colIdx));
+
   const prices: PriceTier[] = [];
 
   for (let r = headerRow + 1; r <= maxRow; r++) {
@@ -787,25 +1296,448 @@ function parsePriceSheet(ws: XLSX.WorkSheet): {
     });
   }
 
-  if (prices.length === 0) {
-    warnings.push('Tìm thấy tiêu đề khung cân nặng nhưng không đọc được dòng đơn giá nào.');
-  } else if (brackets.length >= 2) {
-    // Heuristic: if first bracket values are >= 12,000 and second bracket < 12,000, first is flat
-    const firstAvg =
-      prices.reduce((s, p) => s + (p.bracketPrices?.[brackets[0].id] || 0), 0) / prices.length;
-    const secondAvg =
-      prices.reduce((s, p) => s + (p.bracketPrices?.[brackets[1].id] || 0), 0) / prices.length;
-    if (firstAvg >= 12000 && secondAvg > 0 && secondAvg < 12000) {
-      brackets[0].rateType = 'flat';
+  return finalizeParsedBracketsAndPrices(brackets, prices, bracketColIdxById, warnings);
+}
+
+function splitTopLevelArgs(expr: string): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let inQuotes = false;
+  let start = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    if (inQuotes) continue;
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      args.push(expr.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  args.push(expr.slice(start).trim());
+  return args;
+}
+
+function extractFunctionCalls(
+  expr: string,
+  funcName: string
+): { fullMatch: string; args: string[]; startIdx: number }[] {
+  const results: { fullMatch: string; args: string[]; startIdx: number }[] = [];
+  const re = new RegExp(`(?<![A-Z0-9_])${funcName}\\(`, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(expr)) !== null) {
+    const startIdx = m.index;
+    const openParenIdx = startIdx + m[0].length - 1;
+    let depth = 1;
+    let inQuotes = false;
+    let endIdx = -1;
+    for (let i = openParenIdx + 1; i < expr.length; i++) {
+      const ch = expr[i];
+      if (ch === '"') inQuotes = !inQuotes;
+      if (inQuotes) continue;
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+    if (endIdx !== -1) {
+      const inner = expr.slice(openParenIdx + 1, endIdx);
+      results.push({
+        fullMatch: expr.slice(startIdx, endIdx + 1),
+        args: splitTopLevelArgs(inner),
+        startIdx,
+      });
+    }
+  }
+  return results;
+}
+
+function unwrapOuterIferror(formula: string): string {
+  let s = formula.trim().replace(/^=/, '').replace(/^@/, '').trim();
+  for (let i = 0; i < 3; i++) {
+    if (/^IFERROR\(/i.test(s) && s.endsWith(')')) {
+      const inner = s.slice(s.indexOf('(') + 1, -1);
+      const args = splitTopLevelArgs(inner);
+      if (args.length >= 1) {
+        s = args[0].replace(/^@/, '').trim();
+        continue;
+      }
+    }
+    break;
+  }
+  return s.replace(/^@/, '').trim();
+}
+
+function parseSheetRangeArg(
+  rangeExpr: string
+): { sheetName: string; c1: number; c2: number } | null {
+  const clean = rangeExpr.trim().replace(/^@/, '');
+  const m = clean.match(
+    /^(?:(?:'([^']+)'|([A-Za-z0-9_À-ỹ\s.-]+))!)?\$?([A-Z]{1,3})(?:\$?\d+)?(?::\$?([A-Z]{1,3})(?:\$?\d+)?)?$/i
+  );
+  if (!m) return null;
+  const sheetName = (m[1] || m[2] || '').trim();
+  const c1 = XLSX.utils.decode_col(m[3].toUpperCase());
+  const c2 = m[4] ? XLSX.utils.decode_col(m[4].toUpperCase()) : c1;
+  return { sheetName, c1, c2 };
+}
+
+function isLikelyPriceSheetRef(refSheet: string, priceSheetName: string): boolean {
+  if (!refSheet) return false;
+  const normRef = normToken(refSheet);
+  const normPrice = normToken(priceSheetName);
+  if (normPrice && normRef === normPrice) return true;
+  return (
+    normRef === 'price' ||
+    normRef === 'banggia' ||
+    normRef === 'dongia' ||
+    normRef.includes('price') ||
+    normRef.includes('banggia')
+  );
+}
+
+function extractPriceColsFromExpr(
+  expr: string,
+  priceSheetName: string,
+  bracketColIdxById: Map<string, number>,
+  brackets: WeightBracket[]
+): WeightBracket[] {
+  const colToBracket = new Map<number, WeightBracket>();
+  for (const b of brackets) {
+    const idx = bracketColIdxById.get(b.id);
+    if (idx !== undefined) colToBracket.set(idx, b);
+  }
+
+  const hits: WeightBracket[] = [];
+  const pushColIdx = (idx: number) => {
+    const b = colToBracket.get(idx);
+    if (b && !hits.some((h) => h.id === b.id)) hits.push(b);
+  };
+
+  // 1. VLOOKUP(lookup, Price!$A$2:$G$13, colNum, ...)
+  for (const call of extractFunctionCalls(expr, 'VLOOKUP')) {
+    if (call.args.length < 3) continue;
+    const rng = parseSheetRangeArg(call.args[1]);
+    const colNum = Number(call.args[2].replace(/[^0-9]/g, ''));
+    if (rng && colNum >= 1 && (!rng.sheetName || isLikelyPriceSheetRef(rng.sheetName, priceSheetName))) {
+      pushColIdx(rng.c1 + colNum - 1);
     }
   }
 
-  return { brackets, prices, warnings };
+  // 2. XLOOKUP(lookup, Price!$A$2:$A$13, Price!$B$2:$B$13, ...)
+  for (const call of extractFunctionCalls(expr, 'XLOOKUP')) {
+    if (call.args.length < 3) continue;
+    const retRng = parseSheetRangeArg(call.args[2]);
+    if (retRng && retRng.c1 === retRng.c2 && (!retRng.sheetName || isLikelyPriceSheetRef(retRng.sheetName, priceSheetName))) {
+      pushColIdx(retRng.c1);
+    }
+  }
+
+  // 3. INDEX(Price!$B$2:$B$13, MATCH(...)) or 2D INDEX(Price!$A$2:$G$13, MATCH(...), colNum)
+  for (const call of extractFunctionCalls(expr, 'INDEX')) {
+    if (call.args.length < 2) continue;
+    const arrRng = parseSheetRangeArg(call.args[0]);
+    if (!arrRng || (arrRng.sheetName && !isLikelyPriceSheetRef(arrRng.sheetName, priceSheetName))) {
+      continue;
+    }
+    if (arrRng.c1 === arrRng.c2) {
+      pushColIdx(arrRng.c1);
+    } else if (call.args.length >= 3) {
+      const colArg = call.args[2].trim();
+      if (/^\d+$/.test(colArg)) {
+        pushColIdx(arrRng.c1 + Number(colArg) - 1);
+      }
+    }
+  }
+
+  // 4. Fallback sheet range scan for single-column Price!$X$2:$X$13 references
+  const escapedSheet = (priceSheetName || 'Price').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const sheetRe = new RegExp(
+    `(?:'?${escapedSheet}'?|Price|BangGia)!\\$?([A-Z]{1,3})(?:\\$?\\d+)?(?::\\$?([A-Z]{1,3})(?:\\$?\\d+)?)?`,
+    'gi'
+  );
+  let sm: RegExpExecArray | null;
+  while ((sm = sheetRe.exec(expr)) !== null) {
+    const c1 = XLSX.utils.decode_col(sm[1].toUpperCase());
+    const c2 = sm[2] ? XLSX.utils.decode_col(sm[2].toUpperCase()) : c1;
+    if (c1 === c2) {
+      pushColIdx(c1);
+    }
+  }
+
+  return hits;
+}
+
+function parseConditionWeightBound(cond: string): {
+  op: '<=' | '<' | '>' | '>=';
+  kg: number;
+} | null {
+  // Handle AND(cell>3000, cell<=15000) -> pick upper bound '<=' / '<'
+  const andCalls = extractFunctionCalls(cond, 'AND');
+  if (andCalls.length > 0) {
+    for (const arg of andCalls[0].args) {
+      const mUpper = arg.match(/(<=|<)\s*(\d+(?:\.\d+)?)/);
+      if (mUpper) {
+        const rawNum = Number(mUpper[2]);
+        return {
+          op: mUpper[1] as '<=' | '<',
+          kg: rawNum >= 500 ? rawNum / 1000 : rawNum,
+        };
+      }
+    }
+  }
+  const m = cond.match(/(<=|>=|<|>)\s*(\d+(?:\.\d+)?)/);
+  if (m) {
+    const rawNum = Number(m[2]);
+    return {
+      op: m[1] as '<=' | '<' | '>' | '>=',
+      kg: rawNum >= 500 ? rawNum / 1000 : rawNum,
+    };
+  }
+  // Handle reversed comparison like 1000>=AS3
+  const rev = cond.match(/(\d+(?:\.\d+)?)\s*(<=|>=|<|>)\s*@?[A-Z]{1,3}\d+/i);
+  if (rev) {
+    const rawNum = Number(rev[1]);
+    const flipped: Record<string, '<=' | '<' | '>' | '>='> = {
+      '>=': '<=',
+      '>': '<',
+      '<=': '>=',
+      '<': '>',
+    };
+    return {
+      op: flipped[rev[2]],
+      kg: rawNum >= 500 ? rawNum / 1000 : rawNum,
+    };
+  }
+  return null;
+}
+
+function applyDeliveryFormulaToBrackets(
+  deliveryFormula: string,
+  priceSheetName: string,
+  brackets: WeightBracket[],
+  bracketColIdxById: Map<string, number>
+): boolean {
+  if (!deliveryFormula || brackets.length === 0) return false;
+  let current = unwrapOuterIferror(deliveryFormula);
+
+  type RawBranch = {
+    op: '<=' | '<' | '>' | '>=' | 'ELSE';
+    threshKg: number | null;
+    expr: string;
+  };
+  const rawBranches: RawBranch[] = [];
+
+  if (/^IFS\(/i.test(current) && current.endsWith(')')) {
+    const inner = current.slice(current.indexOf('(') + 1, -1);
+    const args = splitTopLevelArgs(inner);
+    for (let i = 0; i + 1 < args.length; i += 2) {
+      const cond = args[i].trim();
+      const expr = args[i + 1].trim();
+      if (/^(TRUE|1\s*=\s*1)$/i.test(cond)) {
+        rawBranches.push({ op: 'ELSE', threshKg: null, expr });
+        continue;
+      }
+      const b = parseConditionWeightBound(cond);
+      if (b) {
+        rawBranches.push({ op: b.op, threshKg: b.kg, expr });
+      }
+    }
+  } else if (/^IF\(/i.test(current)) {
+    for (let guard = 0; guard < 15 && /^IF\(/i.test(current); guard++) {
+      if (!current.endsWith(')')) break;
+      const args = splitTopLevelArgs(current.slice(current.indexOf('(') + 1, -1));
+      if (args.length < 3) break;
+      const cond = args[0];
+      const trueExpr = args[1];
+      const falseExpr = args[2];
+      const b = parseConditionWeightBound(cond);
+      if (!b) break;
+      rawBranches.push({ op: b.op, threshKg: b.kg, expr: trueExpr });
+      current = falseExpr.replace(/^@/, '').trim();
+    }
+    if (current && rawBranches.length > 0 && !/^\d+(?:\.\d+)?$/.test(current)) {
+      rawBranches.push({ op: 'ELSE', threshKg: null, expr: current });
+    }
+  } else {
+    // Direct unbranched formula (e.g. =AS3 * XLOOKUP(AR3, Price!...) or single lookup)
+    const referenced = extractPriceColsFromExpr(
+      current,
+      priceSheetName || 'Price',
+      bracketColIdxById,
+      brackets
+    );
+    if (referenced.length === 1) {
+      const target = referenced[0];
+      target.rateType = /\*/.test(current) ? 'per_kg' : 'flat';
+      return true;
+    }
+    return false;
+  }
+
+  if (rawBranches.length === 0) return false;
+
+  const branches: {
+    maxKg: number | null;
+    maxInclusive: boolean;
+    expr: string;
+  }[] = [];
+
+  const hasDescending = rawBranches.some((b) => b.op === '>' || b.op === '>=');
+  if (hasDescending && !rawBranches.some((b) => b.op === '<' || b.op === '<=')) {
+    // Convert descending thresholds (>15, >3, >1, ELSE) to ascending upper-bound brackets
+    const gtBranches = rawBranches
+      .filter((b) => (b.op === '>' || b.op === '>=') && b.threshKg !== null)
+      .sort((a, b) => (a.threshKg ?? 0) - (b.threshKg ?? 0));
+    const elseBranch = rawBranches.find((b) => b.op === 'ELSE');
+    if (elseBranch && gtBranches.length > 0) {
+      branches.push({
+        maxKg: gtBranches[0].threshKg,
+        maxInclusive: gtBranches[0].op === '>',
+        expr: elseBranch.expr,
+      });
+    }
+    for (let i = 0; i < gtBranches.length; i++) {
+      const next = gtBranches[i + 1];
+      branches.push({
+        maxKg: next ? next.threshKg : null,
+        maxInclusive: next ? next.op === '>' : true,
+        expr: gtBranches[i].expr,
+      });
+    }
+  } else {
+    for (const rb of rawBranches) {
+      if (rb.op === '<=' || rb.op === '<') {
+        branches.push({
+          maxKg: rb.threshKg,
+          maxInclusive: rb.op === '<=',
+          expr: rb.expr,
+        });
+      } else if (rb.op === 'ELSE') {
+        branches.push({
+          maxKg: null,
+          maxInclusive: true,
+          expr: rb.expr,
+        });
+      }
+    }
+  }
+
+  if (branches.length === 0) return false;
+
+  let prevMaxKg = 0;
+  let appliedAny = false;
+
+  for (const br of branches) {
+    const referenced = extractPriceColsFromExpr(
+      br.expr,
+      priceSheetName || 'Price',
+      bracketColIdxById,
+      brackets
+    );
+    if (referenced.length === 0) continue;
+
+    const excessMatch = br.expr.match(/(?:CEILING|ROUNDUP)\([^)]*-\s*(\d+(?:\.\d+)?)/i);
+    const simpleMinusMatch = !excessMatch
+      ? br.expr.match(/-\s*(\d+(?:\.\d+)?)\s*\)\s*\*|\*\s*\([^)]*-\s*(\d+(?:\.\d+)?)\s*\)/)
+      : null;
+    if (excessMatch || simpleMinusMatch || /\*/.test(br.expr)) {
+      const subRaw = excessMatch
+        ? Number(excessMatch[1])
+        : simpleMinusMatch
+          ? Number(simpleMinusMatch[1] || simpleMinusMatch[2])
+          : prevMaxKg;
+      const baseKg = subRaw >= 500 ? subRaw / 1000 : subRaw;
+
+      // Determine which referenced column is base (not multiplied) vs rate (multiplied by excess/weight)
+      let baseB: WeightBracket | undefined;
+      let rateB: WeightBracket | undefined;
+      if (referenced.length >= 2) {
+        const vlookupCalls = extractFunctionCalls(br.expr, 'VLOOKUP');
+        const defaultVlookupStart = Math.max(0, Math.min(...Array.from(bracketColIdxById.values())) - 1);
+        for (const b of referenced) {
+          const colIdx = bracketColIdxById.get(b.id);
+          if (colIdx === undefined) continue;
+          const colLetter = XLSX.utils.encode_col(colIdx);
+          const nearMulRe = new RegExp(
+            `(?:\\*[^+]*\\$?${colLetter}\\$?\\d*|\\$?${colLetter}\\$?\\d*[^+]*\\*|\\*\\s*(?:VLOOKUP|XLOOKUP|INDEX)\\([^+]*\\$${colLetter}\\$?)`,
+            'i'
+          );
+          let vlookupIsMultiplied = false;
+          for (const vc of vlookupCalls) {
+            if (vc.args.length < 3) continue;
+            const rng = parseSheetRangeArg(vc.args[1]);
+            const colNum = Number(vc.args[2].replace(/[^0-9]/g, ''));
+            const c1 = rng ? rng.c1 : defaultVlookupStart;
+            if (c1 + colNum - 1 === colIdx) {
+              const idxInExpr = br.expr.indexOf(vc.fullMatch);
+              const beforeChar = idxInExpr > 0 ? br.expr.slice(Math.max(0, idxInExpr - 8), idxInExpr) : '';
+              const afterChar = br.expr.slice(idxInExpr + vc.fullMatch.length, idxInExpr + vc.fullMatch.length + 8);
+              if (/\*\s*$/.test(beforeChar) || /^\s*\*/.test(afterChar)) {
+                vlookupIsMultiplied = true;
+                break;
+              }
+            }
+          }
+          if (nearMulRe.test(br.expr) || vlookupIsMultiplied) {
+            rateB = b;
+          } else {
+            baseB = b;
+          }
+        }
+        if (!baseB || !rateB) {
+          baseB = referenced[0];
+          rateB = referenced[referenced.length - 1];
+        }
+      } else {
+        rateB = referenced[0];
+      }
+
+      if (baseB) {
+        baseB.rateType = 'flat';
+        if (baseB.minKg < prevMaxKg && baseKg > 0 && baseB.id !== rateB?.id) {
+          const baseIdx = brackets.findIndex((x) => x.id === baseB!.id);
+          if (baseIdx > 0 && brackets[baseIdx - 1].rateType === 'per_kg') {
+            baseB.minKg = baseKg;
+            baseB.maxKg = baseKg;
+            baseB.maxInclusive = true;
+          }
+        }
+      }
+      if (rateB) {
+        rateB.rateType = 'per_kg';
+        rateB.minKg = baseKg || prevMaxKg;
+        rateB.maxKg = br.maxKg;
+        rateB.maxInclusive = br.maxInclusive;
+        rateB.baseWeightKg = baseKg;
+        if (baseB) rateB.baseBracketId = baseB.id;
+        appliedAny = true;
+      }
+    } else {
+      const flatB = referenced[0];
+      flatB.rateType = 'flat';
+      flatB.minKg = prevMaxKg;
+      flatB.maxKg = br.maxKg;
+      flatB.maxInclusive = br.maxInclusive;
+      appliedAny = true;
+    }
+
+    if (br.maxKg !== null) {
+      prevMaxKg = br.maxKg;
+    }
+  }
+
+  return appliedAny;
 }
 
 function parseZoneSheet(
   ws: XLSX.WorkSheet,
-  hints?: { zoneLookupCol1Based?: number; urbanCol1Based?: number }
+  hints?: { zoneKeyColIdx?: number; zoneLookupCol1Based?: number; urbanCol1Based?: number }
 ): {
   zoneMap: [string, string][];
   urbanAreaMap: [string, string][];
@@ -837,7 +1769,8 @@ function parseZoneSheet(
           tok.includes('quanhuyen') ||
           tok.includes('tinh') ||
           tok.includes('province') ||
-          tok.includes('thanhpho'))
+          tok.includes('thanhpho') ||
+          tok.includes('diaphuong'))
       ) {
         pCol = c;
       }
@@ -852,7 +1785,7 @@ function parseZoneSheet(
       if (
         zCol === -1 &&
         c !== pCol &&
-        (tok.includes('vung') || tok.includes('zone') || tok.includes('khuvuc'))
+        (tok.includes('vung') || tok.includes('zone') || tok.includes('khuvuc') || tok === 'mien' || tok.includes('region'))
       ) {
         zCol = c;
       } else if (
@@ -929,7 +1862,12 @@ function parseZoneSheet(
   const urbanAreaMap: [string, string][] = [];
 
   if (headerRow !== -1 && provinceCol !== -1) {
-    const keyCol = hints?.urbanCol1Based || hints?.zoneLookupCol1Based ? 0 : provinceCol;
+    const keyCol =
+      hints?.zoneKeyColIdx !== undefined
+        ? hints.zoneKeyColIdx
+        : hints?.urbanCol1Based || hints?.zoneLookupCol1Based
+          ? 0
+          : provinceCol;
     const provSourceCol = tinhCol !== -1 ? tinhCol : provinceCol;
     const provZoneMap = new Map<string, Set<string>>();
     const provDisplayMap = new Map<string, string>();
@@ -1019,6 +1957,15 @@ function parse2DRouteMatrix(
   const resolveMerge = buildMergeResolver(ws);
 
   const priceCodeSet = new Set(priceRouteCodes.map((p) => getZoneOrRouteKey(p)).filter(Boolean));
+  const priceCodeBaseSet = new Set(
+    priceRouteCodes
+      .map((p) =>
+        getZoneOrRouteKey(p)
+          .replace(/\s+(?:urban|rural|noi thanh|ngoai thanh|inner|outer|nt|ngt)$/i, '')
+          .trim()
+      )
+      .filter(Boolean)
+  );
   const zoneLabelSet = new Set(zoneMap.map((z) => getZoneOrRouteKey(z[1])).filter(Boolean));
 
   let bestCandidate: {
@@ -1070,7 +2017,8 @@ function parse2DRouteMatrix(
           const cellVal = String(readCellVal(ws, dense, rr, ch.col, resolveMerge) ?? '').trim();
           if (cellVal) {
             rowPopulated++;
-            if (priceCodeSet.has(getZoneOrRouteKey(cellVal))) {
+            const cellKey = getZoneOrRouteKey(cellVal);
+            if (priceCodeSet.has(cellKey) || priceCodeBaseSet.has(cellKey)) {
               priceCodeHits++;
             }
           }
@@ -1216,6 +2164,10 @@ function parseRouteSheet(
           tok === 'route' ||
           tok === 'matuyen' ||
           tok === 'loaihinh' ||
+          tok === 'loaituyen' ||
+          tok === 'tuyencuoc' ||
+          tok === 'tuyenvanchuyen' ||
+          tok === 'nhomtuyen' ||
           tok === 'tentuyen')
       ) {
         rCol = c;
@@ -1288,21 +2240,25 @@ const ORDER_TABLE_ALIASES: Record<string, string> = {
   madhshop: 'MaDHShop',
   madonhangshop: 'MaDHShop',
   tuquan: 'TuQuan',
+  tuquanhuyen: 'TuQuan',
   quandi: 'TuQuan',
   quanhuyendi: 'TuQuan',
   quanhuyengui: 'TuQuan',
   quangui: 'TuQuan',
   denquan: 'DenQuan',
+  denquanhuyen: 'DenQuan',
   quanden: 'DenQuan',
   quanhuyenden: 'DenQuan',
   quanhuyennhan: 'DenQuan',
   quannhan: 'DenQuan',
   tutinh: 'TuTinh',
+  tutinhtp: 'TuTinh',
   tinhdi: 'TuTinh',
   tinhgui: 'TuTinh',
   tinhthanhgui: 'TuTinh',
   noidi: 'TuTinh',
   dentinh: 'DenTinh',
+  dentinhtp: 'DenTinh',
   tinhden: 'DenTinh',
   tinhnhan: 'DenTinh',
   tinhthanhnhan: 'DenTinh',
@@ -1363,7 +2319,7 @@ const ORDER_TABLE_ALIASES: Record<string, string> = {
   tlquydoilamtron: 'KLLamTron',
   sokglamtron: 'KLLamTron',
   kglamtron: 'KLLamTron',
-  kltinhcuockg: 'KLLamTron',
+  kltinhcuockg: 'KLTinhCuoc',
   trongluongtinhtien: 'KLLamTron',
   klvuot: 'KLVuot',
   khoiluongvuot: 'KLVuot',
@@ -1462,7 +2418,7 @@ const CALCULATED_OUTPUT_KEYS = new Set<string>([
 
 const PRIMARY_NUMERIC_FEE_KEYS = new Set<string>(['PhiGiaoHang', 'TongCuoc']);
 
-function resolveCanonicalHeaderKey(txt: string): { canonical: string; isExact: boolean } {
+function resolveCanonicalHeaderKey(txt: string, allowStripped = true): { canonical: string; isExact: boolean } {
   const tok = normToken(txt);
   if (!tok) return { canonical: '', isExact: false };
   if (ORDER_TABLE_ALIASES[tok]) {
@@ -1483,7 +2439,7 @@ function resolveCanonicalHeaderKey(txt: string): { canonical: string; isExact: b
   else if (tok.startsWith('klvuot') || tok.startsWith('khoiluongvuot') || tok.startsWith('sokgvuot') || tok.startsWith('phanvuot')) canonical = 'KLVuot';
   else if (tok.startsWith('cuocvuot') || tok.startsWith('phivuot')) canonical = 'CuocVuot';
   else if (tok.startsWith('kltinhcuoc') || tok.startsWith('khoiluongtinhcuoc')) {
-    canonical = tok.includes('kg') && !tok.includes('g)') ? 'KLLamTron' : 'KLTinhCuoc';
+    canonical = 'KLTinhCuoc';
   } else if (tok.startsWith('tlthucte') || tok.startsWith('khoiluongthuc') || tok.startsWith('trongluongthuc')) canonical = 'TLThucTe';
   else if (tok.startsWith('klquydoi') || tok.startsWith('khoiluongquydoi') || tok.startsWith('trongluongquydoi')) canonical = 'KLQuyDoi';
   else if ((tok.startsWith('khoiluong') || tok.startsWith('trongluong') || tok.startsWith('cannang')) && !tok.includes('lamtron') && !tok.includes('vuot')) canonical = 'KLTinhCuoc';
@@ -1502,6 +2458,19 @@ function resolveCanonicalHeaderKey(txt: string): { canonical: string; isExact: b
   else if (tok.startsWith('phidvkhaigia') || tok.startsWith('phidvkhiagia') || tok.startsWith('phikhaigia')) canonical = 'PhiDVKhiaGia';
   else if (tok.includes('sauvat') && (tok.includes('tong') || tok.includes('cuoc'))) canonical = 'TongSauVAT';
   else if (tok.startsWith('tongcuoc') || tok.startsWith('tongcongbk') || tok.startsWith('tongcongtruocvat')) canonical = 'TongCuoc';
+
+  // Handle common formula-column decorators like "Check Tuyến", "Tính Phí GH", "Vùng đi (CT)", "Tổng cước (BK)"
+  if (!canonical && allowStripped) {
+    const stripped = txt
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/^\s*(check|tính\s+lại|tinh\s+lai|tính|tinh|công\s+thức|cong\s+thuc|ct|hàm|ham|kq|kết\s+quả|ket\s+qua|đối\s+soát|doi\s+soat|ds)\s+/i, '')
+      .replace(/\s+(check|tính\s+lại|tinh\s+lai|công\s+thức|cong\s+thuc|ct|hàm|ham|bk|đs|ds|mới|moi|chuẩn|chuan)\s*$/i, '')
+      .trim();
+    if (stripped && normToken(stripped) !== tok) {
+      const sub = resolveCanonicalHeaderKey(stripped, false);
+      if (sub.canonical) return { canonical: sub.canonical, isExact: false };
+    }
+  }
 
   return { canonical, isExact: false };
 }
@@ -1527,7 +2496,8 @@ function findOrderHeaderRow(
   maxRow: number,
   maxCol: number,
   resolveMerge: (r: number, c: number) => [number, number],
-  colRoleOverrides?: Record<string, string>
+  colRoleOverrides?: Record<string, string>,
+  sheetHints?: { priceSheet?: string; routeSheet?: string; zoneSheet?: string }
 ): {
   headerRow: number;
   colByKey: Map<string, number>;
@@ -1650,8 +2620,33 @@ function findOrderHeaderRow(
     };
   }
 
-  // Probe up to 40 data rows below bestRow for BOTH Excel formulas and actual populated/non-zero values
-  const inspectEndRow = Math.min(maxRow, bestRow + 40);
+  // Probe up to 500 data rows below bestRow for BOTH Excel formulas (including array .F & deep rows) and populated/non-zero values,
+  // and recover 2-row headers (row bestRow - 1) if a formula column's header cell at bestRow is blank.
+  const inspectEndRow = Math.min(maxRow, bestRow + 500);
+  const deepScanEndRow = Math.min(maxRow, bestRow + 50000);
+  const tableColFormulas = (ws as unknown as { '!tableColFormulas'?: Record<string, string> })[
+    '!tableColFormulas'
+  ];
+
+  const extractCellFormula = (cell: XLSX.CellObject | undefined): string => {
+    if (!cell) return '';
+    if (cell.f && String(cell.f).trim()) {
+      return String(cell.f).trim().replace(/^=/, '');
+    }
+    if (cell.F) {
+      try {
+        const anchor = XLSX.utils.decode_range(cell.F).s;
+        const anchorCell = readCellObj(ws, dense, anchor.r, anchor.c);
+        if (anchorCell?.f && String(anchorCell.f).trim()) {
+          return String(anchorCell.f).trim().replace(/^=/, '');
+        }
+      } catch {
+        // fallback below
+      }
+      return `ARRAY(${cell.F})`;
+    }
+    return '';
+  };
 
   for (const colMeta of bestMatchedCols) {
     const c = colMeta.colIdx;
@@ -1661,19 +2656,64 @@ function findOrderHeaderRow(
     let sampleFormula = '';
     for (let rr = bestRow + 1; rr <= inspectEndRow; rr++) {
       const cell = readCellObj(ws, dense, rr, c);
-      if (cell?.f) {
+      const cellF = extractCellFormula(cell);
+      if (cellF) {
         formulaCount++;
-        if (!sampleFormula) sampleFormula = cell.f;
+        if (!sampleFormula) sampleFormula = cellF;
       }
-      const val = readCellVal(ws, dense, rr, c);
-      const valStr = String(val ?? '').trim();
-      if (valStr !== '') {
-        nonEmptyCount++;
-        if (parseNum(val) > 0) nonZeroNumCount++;
+      if (rr <= bestRow + 100) {
+        const val = readCellVal(ws, dense, rr, c);
+        const valStr = String(val ?? '').trim();
+        if (valStr !== '') {
+          nonEmptyCount++;
+          if (parseNum(val) > 0) nonZeroNumCount++;
+        }
+      }
+    }
+
+    // If first 500 rows were static/blank, scan remaining rows in the sheet so late formula rows are never missed
+    if (formulaCount === 0 && deepScanEndRow > inspectEndRow) {
+      for (let rr = inspectEndRow + 1; rr <= deepScanEndRow; rr++) {
+        const cell = readCellObj(ws, dense, rr, c);
+        const cellF = extractCellFormula(cell);
+        if (cellF) {
+          formulaCount = 1;
+          sampleFormula = cellF;
+          break;
+        }
+      }
+    }
+
+    // Fallback to Excel Table <calculatedColumnFormula> metadata if present
+    if (formulaCount === 0 && tableColFormulas && colMeta.rawHeader) {
+      const directTableFormula =
+        tableColFormulas[colMeta.rawHeader] ||
+        Object.entries(tableColFormulas).find(
+          ([k]) => normToken(k) === normToken(colMeta.rawHeader)
+        )?.[1];
+      if (directTableFormula) {
+        formulaCount = 1;
+        sampleFormula = directTableFormula.replace(/^=/, '');
       }
     }
 
     const hasFormula = formulaCount > 0;
+    if (!colMeta.rawHeader && hasFormula && bestRow > 0) {
+      const upperTxt = String(readCellVal(ws, dense, bestRow - 1, c, resolveMerge) ?? '').trim();
+      if (upperTxt) {
+        colMeta.rawHeader = upperTxt;
+        const overrideRole = colRoleOverrides?.[colMeta.colLetter];
+        if (overrideRole) {
+          colMeta.canonical = overrideRole === 'Khac' || overrideRole === 'IGNORE' ? '' : overrideRole;
+          colMeta.isExact = Boolean(colMeta.canonical);
+        } else {
+          const parsedUp = resolveCanonicalHeaderKey(upperTxt);
+          colMeta.canonical = parsedUp.canonical;
+          colMeta.isExact = parsedUp.isExact;
+        }
+      }
+    }
+
     const uncachedFormula = formulaCount > 0 && nonEmptyCount === 0;
     const isPostRawZone = c >= 41; // Column 'AP' onwards
     const candidate: HeaderColCandidate = {
@@ -1718,27 +2758,189 @@ function findOrderHeaderRow(
         canonicalKey: colMeta.canonical || 'Khac',
         sampleFormula: `=${sampleFormula}`,
         isPostRawZone,
+        uncachedFormula,
       });
     }
   }
 
   const skippedRoles = new Set<string>();
+  const manuallyPinnedRoles = new Set<string>();
   if (colRoleOverrides) {
     for (const [ok, ov] of Object.entries(colRoleOverrides)) {
       if (ok.startsWith('__SKIP__:') && ov === '1') {
         skippedRoles.add(ok.slice('__SKIP__:'.length));
+      } else if (ov && ov !== 'Khac' && ov !== 'IGNORE') {
+        manuallyPinnedRoles.add(ov);
       }
     }
   }
 
-  // Resolve duplicates between Raw BI (A->AO) and Formula Zone (AP+),
-  // ALWAYS ensuring populated/non-zero formula columns in AP+ beat raw A->AO columns.
+  const addOrPromoteCandidate = (cand: HeaderColCandidate, newRole: string) => {
+    const existingList = allCandidatesByKey.get(newRole) || [];
+    if (!existingList.some((x) => x.colLetter === cand.colLetter)) {
+      existingList.push(cand);
+      allCandidatesByKey.set(newRole, existingList);
+    }
+    if (!cand.canonicalKey) {
+      cand.canonicalKey = newRole;
+      colLetterToKey.set(cand.colLetter, newRole);
+    }
+    const fc = detectedFormulaColumns.find((x) => x.colLetter === cand.colLetter);
+    if (fc && fc.canonicalKey === 'Khac') {
+      fc.canonicalKey = newRole;
+    }
+    const av = availableColumns.find((x) => x.colLetter === cand.colLetter);
+    if (av && !av.canonicalKey) {
+      av.canonicalKey = newRole;
+    }
+  };
+
+  // Multi-hop Reverse Dependency Tracing:
+  // 1) Identify any formula column referencing the Price sheet (PhiGiaoHang source of truth)
+  // 2) Trace lookup key column (Tuyen) & weight column (KLTinhCuoc) referenced by PhiGiaoHang
+  // 3) Trace VungDi / VungDen referenced inside Tuyen Route formula
+  const depBonus = new Map<string, number>();
+  const priceSheetName = sheetHints?.priceSheet || 'Price';
+  const formulaUsesPriceSheet = (formulaStr: string): boolean => {
+    if (!formulaStr) return false;
+    for (const fn of ['XLOOKUP', 'VLOOKUP', 'INDEX'] as const) {
+      for (const call of extractFunctionCalls(formulaStr, fn)) {
+        const rngIdx = fn === 'INDEX' ? 0 : fn === 'VLOOKUP' ? 1 : 2;
+        if (call.args.length <= rngIdx) continue;
+        const rng = parseSheetRangeArg(call.args[rngIdx]);
+        if (rng?.sheetName && isLikelyPriceSheetRef(rng.sheetName, priceSheetName)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  if (!skippedRoles.has('PhiGiaoHang') && !manuallyPinnedRoles.has('PhiGiaoHang')) {
+    for (const fc of detectedFormulaColumns) {
+      const overrideForCol = colRoleOverrides?.[fc.colLetter];
+      if (overrideForCol && overrideForCol !== 'PhiGiaoHang') continue;
+      if (
+        fc.canonicalKey === 'PhiVSVX' ||
+        fc.canonicalKey === 'PhiTraHang' ||
+        fc.canonicalKey === 'PhiDVKhiaGia' ||
+        fc.canonicalKey === 'TongCuoc' ||
+        fc.canonicalKey === 'TongSauVAT'
+      ) {
+        continue;
+      }
+      const cand = colInfoByLetter.get(fc.colLetter);
+      if (cand && formulaUsesPriceSheet(cand.sampleFormula)) {
+        addOrPromoteCandidate(cand, 'PhiGiaoHang');
+        depBonus.set(`PhiGiaoHang:${cand.colLetter}`, 100000);
+      }
+    }
+  }
+
+  const phiCands = allCandidatesByKey.get('PhiGiaoHang') || [];
+  const primaryPhiFormulaCand =
+    phiCands
+      .filter((c) => c.hasFormula && colRoleOverrides?.[c.colLetter] !== 'Khac')
+      .sort((a, b) => {
+        const bA = (depBonus.get(`PhiGiaoHang:${a.colLetter}`) || 0) + (a.isPostRawZone ? 5000 : 0);
+        const bB = (depBonus.get(`PhiGiaoHang:${b.colLetter}`) || 0) + (b.isPostRawZone ? 5000 : 0);
+        return bB - bA;
+      })[0];
+
+  if (primaryPhiFormulaCand) {
+    const fStr = primaryPhiFormulaCand.sampleFormula;
+    const lookupKeyLetters = new Set<string>();
+    const refLettersFromLookupExpr = (lookupExpr: string) => {
+      const re = /(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(lookupExpr)) !== null) {
+        const letter = m[1].toUpperCase();
+        lookupKeyLetters.add(letter);
+        if (skippedRoles.has('Tuyen') || manuallyPinnedRoles.has('Tuyen')) continue;
+        const refCand = colInfoByLetter.get(letter);
+        const overrideForCol = colRoleOverrides?.[letter];
+        if (
+          refCand &&
+          (!overrideForCol || overrideForCol === 'Tuyen') &&
+          refCand.canonicalKey !== 'KLTinhCuoc' &&
+          refCand.canonicalKey !== 'KLLamTron' &&
+          refCand.canonicalKey !== 'PhiGiaoHang'
+        ) {
+          addOrPromoteCandidate(refCand, 'Tuyen');
+          depBonus.set(`Tuyen:${letter}`, 150000);
+        }
+      }
+    };
+
+    for (const fn of ['XLOOKUP', 'VLOOKUP'] as const) {
+      for (const call of extractFunctionCalls(fStr, fn)) {
+        const rngIdx = fn === 'VLOOKUP' ? 1 : 2;
+        if (call.args.length <= rngIdx) continue;
+        const rng = parseSheetRangeArg(call.args[rngIdx]);
+        if (!rng?.sheetName || isLikelyPriceSheetRef(rng.sheetName, priceSheetName)) {
+          refLettersFromLookupExpr(call.args[0]);
+        }
+      }
+    }
+    for (const call of extractFunctionCalls(fStr, 'INDEX')) {
+      if (call.args.length < 2) continue;
+      const rng = parseSheetRangeArg(call.args[0]);
+      if (!rng?.sheetName || isLikelyPriceSheetRef(rng.sheetName, priceSheetName)) {
+        for (const matchCall of extractFunctionCalls(call.args[1], 'MATCH')) {
+          if (matchCall.args.length >= 1) refLettersFromLookupExpr(matchCall.args[0]);
+        }
+      }
+    }
+
+    // Trace weight formula column referenced inside IF/IFS conditions of PhiGiaoHang (e.g. AS3<=1000)
+    if (!skippedRoles.has('KLTinhCuoc') && !manuallyPinnedRoles.has('KLTinhCuoc')) {
+      const weightRefRe = /(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/g;
+      let wm: RegExpExecArray | null;
+      while ((wm = weightRefRe.exec(fStr)) !== null) {
+        const letter = wm[1].toUpperCase();
+        if (lookupKeyLetters.has(letter)) continue;
+        const refCand = colInfoByLetter.get(letter);
+        if (
+          refCand &&
+          refCand.hasFormula &&
+          (!colRoleOverrides?.[letter] || colRoleOverrides[letter] === 'KLTinhCuoc') &&
+          (!refCand.canonicalKey || refCand.canonicalKey === 'KLLamTron' || refCand.canonicalKey === 'KLTinhCuoc')
+        ) {
+          addOrPromoteCandidate(refCand, 'KLTinhCuoc');
+          depBonus.set(`KLTinhCuoc:${letter}`, 80000);
+        }
+      }
+    }
+  }
+
+  // Trace Route formula -> VungDi / VungDen formula columns when headers are non-standard
+  const routeFormulaCand = (allCandidatesByKey.get('Tuyen') || []).find((c) => c.hasFormula);
+  if (routeFormulaCand && routeFormulaCand.sampleFormula) {
+    const rf = routeFormulaCand.sampleFormula;
+    const x2 = rf.match(
+      /XLOOKUP\(\s*[^,]*(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+[^,]*,\s*[^,]*,\s*XLOOKUP\(\s*[^,]*(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/i
+    );
+    if (x2) {
+      const c1 = colInfoByLetter.get(x2[1].toUpperCase());
+      const c2 = colInfoByLetter.get(x2[2].toUpperCase());
+      if (c1 && c1.hasFormula && !c1.canonicalKey && !skippedRoles.has('VungDi') && !manuallyPinnedRoles.has('VungDi')) {
+        addOrPromoteCandidate(c1, 'VungDi');
+        depBonus.set(`VungDi:${c1.colLetter}`, 80000);
+      }
+      if (c2 && c2.hasFormula && !c2.canonicalKey && !skippedRoles.has('VungDen') && !manuallyPinnedRoles.has('VungDen')) {
+        addOrPromoteCandidate(c2, 'VungDen');
+        depBonus.set(`VungDen:${c2.colLetter}`, 80000);
+      }
+    }
+  }
+
+  // Resolve duplicates between Raw BI (A->AO) and Formula Zone (AP+):
+  // UNCONDITIONALLY prioritize Excel formula columns over static data columns across ALL roles (unless manually overridden).
   const overrodeRawByFormulaLetter = new Map<string, string>();
   for (const [key, list] of allCandidatesByKey.entries()) {
     if (skippedRoles.has(key)) {
       continue;
     }
-    const isCalculated = CALCULATED_OUTPUT_KEYS.has(key);
     const isPrimaryFee = PRIMARY_NUMERIC_FEE_KEYS.has(key);
     let bestCand = list[0];
     let bestCandScore = -Infinity;
@@ -1746,26 +2948,24 @@ function findOrderHeaderRow(
     for (const cand of list) {
       let candScore = 0;
       if (colRoleOverrides?.[cand.colLetter] === key) {
-        candScore += 200000;
+        candScore += 2000000;
       }
-      if (isCalculated) {
-        if (isPrimaryFee) {
-          candScore += cand.nonZeroNumCount > 0 ? 50000 : cand.nonEmptyCount > 0 ? 15000 : 0;
-        } else {
-          candScore += cand.nonEmptyCount > 0 ? 50000 : 0;
-        }
-        candScore += cand.hasFormula ? 25000 : 0;
-        candScore += cand.isPostRawZone ? 5000 : 0;
-        candScore += cand.isExact ? 200 : 0;
-        candScore += cand.colIdx * 0.1;
+      candScore += depBonus.get(`${key}:${cand.colLetter}`) || 0;
+      // Always force Excel formula columns ahead of static data columns for every role
+      candScore += cand.hasFormula ? 500000 : 0;
+      if (isPrimaryFee) {
+        candScore += cand.nonZeroNumCount > 0 ? 50000 : cand.nonEmptyCount > 0 ? 15000 : 0;
       } else {
-        // Input fields (MaDH, TuQuan, DenQuan, TuTinh, DenTinh, etc.): populated first, Raw BI (A->AO) preferred
         candScore += cand.nonEmptyCount > 0 ? 50000 : 0;
-        candScore += !cand.hasFormula ? 5000 : 0;
-        candScore += !cand.isPostRawZone ? 1000 : 0;
-        candScore += cand.isExact ? 200 : 0;
-        candScore -= cand.colIdx * 0.01;
       }
+      if (cand.hasFormula) {
+        candScore += cand.isPostRawZone ? 5000 : 0;
+      } else {
+        candScore += !cand.isPostRawZone ? 1000 : 0;
+      }
+      candScore += cand.isExact ? 200 : 0;
+      candScore += cand.hasFormula ? cand.colIdx * 0.1 : -cand.colIdx * 0.01;
+
       if (candScore > bestCandScore) {
         bestCandScore = candScore;
         bestCand = cand;
@@ -1919,7 +3119,7 @@ function extractCustomerInfoFromBKAndInfo(
       if (inf) bkFormulas.insuranceFormula = inf;
       if (tf) bkFormulas.totalFormula = tf;
 
-      for (let r = headerRow + 1; r <= Math.min(maxRow, headerRow + 500); r++) {
+      for (let r = headerRow + 1; r <= Math.min(maxRow, headerRow + 5000); r++) {
         const str = (k: string) =>
           colByKey.has(k) ? String(readCellVal(wsBk, dense, r, colByKey.get(k)!) ?? '').trim() : '';
         const num = (k: string) =>
@@ -2000,7 +3200,7 @@ interface DataBiFormulaLearning {
   detectedShortName?: string;
   zoneSourceField: 'quan_then_tinh' | 'tinh_only';
   routeFormulaRules?: RouteFormulaRules;
-  zoneColHints?: { zoneLookupCol1Based?: number; urbanCol1Based?: number };
+  zoneColHints?: { zoneKeyColIdx?: number; zoneLookupCol1Based?: number; urbanCol1Based?: number };
   detectedFormulaOrientation?: 'row_to_col' | 'col_to_row';
   weightField: 'KLTinhCuoc' | 'TLThucTe' | 'KLQuyDoi' | 'MAX_TL_KL';
   weightUnit: 'g' | 'kg';
@@ -2015,7 +3215,13 @@ interface DataBiFormulaLearning {
   returnStatuses?: string[];
   insPct?: number;
   insThreshold?: number;
+  selectedHeaders: Record<string, string>;
+  routeSourceMode: 'formula_rules' | 'raw_column';
+  routeColLetter?: string;
+  routeRawHeader?: string;
+  weightSourceRawHeader?: string;
   detectedFormulaColumns: DetectedFormulaColumn[];
+  expandedDeliveryFormula?: string;
   formulaSamples: LearnedTariffAnalysis['formulaSamples'];
   diagnostic: DataBiDiagnostic;
   notes: string[];
@@ -2024,7 +3230,8 @@ interface DataBiFormulaLearning {
 function learnFromDataBiSheet(
   ws: XLSX.WorkSheet,
   sheetName = 'data bi',
-  colRoleOverrides?: Record<string, string>
+  colRoleOverrides?: Record<string, string>,
+  sheetHints?: { priceSheet?: string; routeSheet?: string; zoneSheet?: string }
 ): DataBiFormulaLearning {
   const dense = getDense(ws);
   const { maxRow, maxCol } = getSheetDimensions(ws, dense);
@@ -2049,7 +3256,15 @@ function learnFromDataBiSheet(
     allCandidatesByKey,
     detectedFormulaColumns,
     availableColumns,
-  } = findOrderHeaderRow(ws, dense, maxRow, maxCol, resolveMerge, colRoleOverrides);
+  } = findOrderHeaderRow(
+    ws,
+    dense,
+    maxRow,
+    maxCol,
+    resolveMerge,
+    colRoleOverrides,
+    sheetHints
+  );
 
   const sampleRows: SampleOrderRow[] = [];
   const formulaSamples: LearnedTariffAnalysis['formulaSamples'] = {};
@@ -2074,6 +3289,7 @@ function learnFromDataBiSheet(
     { key: 'MaDH', label: 'Mã ĐH' },
     { key: 'TuTinh', label: 'Từ Tỉnh' },
     { key: 'DenTinh', label: 'Đến Tỉnh' },
+    { key: 'TuQuan', label: 'Từ Quận' },
     { key: 'DenQuan', label: 'Đến Quận' },
     { key: 'VungDi', label: 'Vùng đi' },
     { key: 'VungDen', label: 'Vùng đến' },
@@ -2114,6 +3330,7 @@ function learnFromDataBiSheet(
           colLetter: sel.colLetter,
           rawHeader: sel.rawHeader,
           hasFormula: sel.hasFormula,
+          ...(sel.hasFormula && sel.sampleFormula ? { sampleFormula: `=${sel.sampleFormula}` } : {}),
           nonEmptySampleCount: sel.nonEmptyCount,
           nonZeroSampleCount: sel.nonZeroNumCount,
           uncachedFormula: sel.uncachedFormula,
@@ -2143,6 +3360,8 @@ function learnFromDataBiSheet(
       zoneSourceField,
       weightField,
       weightUnit,
+      selectedHeaders: {},
+      routeSourceMode: 'formula_rules',
       detectedFormulaColumns,
       formulaSamples,
       diagnostic: {
@@ -2187,33 +3406,25 @@ function learnFromDataBiSheet(
     return '';
   };
 
-  // Expand referenced same-sheet helper formulas (1-2 hops, e.g. PhiGiaoHang -> KLLamTron / KLVuot, Tuyen -> VungDi / VungDen)
   const collectChainedFormulas = (seedFormula: string, maxDepth = 2): string[] => {
-    if (!seedFormula) return [];
-    const collected: string[] = [seedFormula];
-    const visitedLetters = new Set<string>();
-    let frontier = [seedFormula];
-
-    for (let depth = 0; depth < maxDepth; depth++) {
-      const nextFrontier: string[] = [];
-      for (const fStr of frontier) {
-        // Ignore cross-sheet refs like Route!A1 or Price!$B$2 by checking prefix before the cell ref
-        const refRe = /(?:([A-Za-z0-9_' ]+!))?\$?([A-Z]{1,3})\$?(\d+)/g;
-        let m: RegExpExecArray | null;
-        while ((m = refRe.exec(fStr)) !== null) {
-          if (m[1]) continue; // Skip references to another sheet
-          const letter = m[2].toUpperCase();
-          if (visitedLetters.has(letter)) continue;
-          visitedLetters.add(letter);
-          const info = colInfoByLetter.get(letter);
-          if (info?.sampleFormula) {
-            collected.push(info.sampleFormula);
-            nextFrontier.push(info.sampleFormula);
-          }
+    const collected: string[] = [];
+    const visited = new Set<string>();
+    const queue: { f: string; depth: number }[] = seedFormula ? [{ f: seedFormula, depth: 0 }] : [];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      collected.push(cur.f);
+      if (cur.depth >= maxDepth) continue;
+      const cellRefRe = /(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/g;
+      let rm: RegExpExecArray | null;
+      while ((rm = cellRefRe.exec(cur.f)) !== null) {
+        const letter = rm[1].toUpperCase();
+        if (visited.has(letter)) continue;
+        visited.add(letter);
+        const info = colInfoByLetter.get(letter);
+        if (info?.sampleFormula) {
+          queue.push({ f: info.sampleFormula, depth: cur.depth + 1 });
         }
       }
-      if (nextFrontier.length === 0) break;
-      frontier = nextFrontier;
     }
     return collected;
   };
@@ -2223,14 +3434,7 @@ function learnFromDataBiSheet(
   const routeFormula = inspectFormulaCol('Tuyen');
   const weightRoundFormula = inspectFormulaCol('KLLamTron');
   const weightExcessFormula = inspectFormulaCol('KLVuot');
-  const kltcFormula = (() => {
-    for (const fc of detectedFormulaColumns) {
-      if (fc.canonicalKey === 'KLTinhCuoc' || fc.canonicalKey === 'KLLamTron') {
-        return fc.sampleFormula.replace(/^=/, '');
-      }
-    }
-    return '';
-  })();
+  const kltcFormula = inspectFormulaCol('KLTinhCuoc');
   const deliveryFormula = inspectFormulaCol('PhiGiaoHang');
   const vsvxFormula = inspectFormulaCol('PhiVSVX');
   const returnFormula = inspectFormulaCol('PhiTraHang');
@@ -2238,95 +3442,348 @@ function learnFromDataBiSheet(
   const totalFormula = inspectFormulaCol('TongCuoc');
 
   const vungCombinedLabel = [
-    vungDiFormula ? `Vùng đi: =${vungDiFormula}` : '',
-    vungDenFormula ? `Vùng đến: =${vungDenFormula}` : '',
+    vungDiFormula ? `Vùng đi: ${vungDiFormula}` : '',
+    vungDenFormula ? `Vùng đến: ${vungDenFormula}` : '',
   ]
     .filter(Boolean)
     .join(' | ');
   const weightCombinedLabel = [
-    weightRoundFormula ? `KL làm tròn: =${weightRoundFormula}` : '',
-    weightExcessFormula ? `KL vượt: =${weightExcessFormula}` : '',
-    !weightRoundFormula && kltcFormula ? `KL tính cước: =${kltcFormula}` : '',
+    weightRoundFormula ? `KL làm tròn: ${weightRoundFormula}` : '',
+    weightExcessFormula ? `KL vượt: ${weightExcessFormula}` : '',
+    !weightRoundFormula && !weightExcessFormula && kltcFormula ? kltcFormula : '',
   ]
     .filter(Boolean)
     .join(' | ');
 
   if (vungCombinedLabel) formulaSamples.vungFormula = vungCombinedLabel;
-  if (routeFormula) formulaSamples.routeFormula = `=${routeFormula}`;
+  if (routeFormula) formulaSamples.routeFormula = routeFormula;
   if (weightCombinedLabel) formulaSamples.weightFormula = weightCombinedLabel;
-  if (deliveryFormula) formulaSamples.deliveryFormula = `=${deliveryFormula}`;
-  if (vsvxFormula) formulaSamples.vsvxFormula = `=${vsvxFormula}`;
-  if (returnFormula) formulaSamples.returnFormula = `=${returnFormula}`;
-  if (insFormula) formulaSamples.insuranceFormula = `=${insFormula}`;
-  if (totalFormula) formulaSamples.totalFormula = `=${totalFormula}`;
+  if (deliveryFormula) formulaSamples.deliveryFormula = deliveryFormula;
+  if (vsvxFormula) formulaSamples.vsvxFormula = vsvxFormula;
+  if (returnFormula) formulaSamples.returnFormula = returnFormula;
+  if (insFormula) formulaSamples.insuranceFormula = insFormula;
+  if (totalFormula) formulaSamples.totalFormula = totalFormula;
 
-  const referencesColKeyInList = (formulas: string[], key: string): boolean => {
-    for (const [colLetter, k] of colLetterToKey.entries()) {
-      if (k === key) {
-        const re = new RegExp(`(?<![A-Za-z0-9_!])\\$?${colLetter}\\$?\\d+`, 'i');
-        if (formulas.some((f) => re.test(f))) return true;
+  const referencesColKeyInList = (formulas: string[], targetKey: string): boolean => {
+    for (const f of formulas) {
+      const refRe = /(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/g;
+      let rm: RegExpExecArray | null;
+      while ((rm = refRe.exec(f)) !== null) {
+        if (colLetterToKey.get(rm[1].toUpperCase()) === targetKey) return true;
       }
     }
     return false;
   };
 
-  // Parse Route/Zone Excel formulas (e.g. IF(AH5=AI5,"NoiTinh-", XLOOKUP(AP5,Route!A:A,XLOOKUP(AQ5,...))) & VLOOKUP(H5,Zone!A:E,4,0)="Noi Thanh")
-  const zoneColHints: { zoneLookupCol1Based?: number; urbanCol1Based?: number } = {};
+  // Expand same-sheet helper cell references inline (e.g., AT5 -> VLOOKUP(H5, Zone!...)) up to maxDepth hops
+  const inlineHelperFormulas = (
+    seedFormula: string,
+    maxDepth = 2,
+    preserveKeys = new Set<string>([
+      'VungDi',
+      'VungDen',
+      'TuTinh',
+      'DenTinh',
+      'TuQuan',
+      'DenQuan',
+      'Tuyen',
+      'KLTinhCuoc',
+      'TLThucTe',
+      'KLQuyDoi',
+    ])
+  ): string => {
+    if (!seedFormula) return '';
+    let expr = seedFormula;
+    for (let depth = 0; depth < maxDepth; depth++) {
+      let replacedAny = false;
+      expr = expr.replace(
+        /(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?(\d+)(?![A-Za-z0-9_(])/g,
+        (full, colL: string) => {
+          const letter = colL.toUpperCase();
+          const role = colLetterToKey.get(letter) || '';
+          if (preserveKeys.has(role)) return full;
+          const info = colInfoByLetter.get(letter);
+          if (info?.sampleFormula) {
+            replacedAny = true;
+            return `(${info.sampleFormula})`;
+          }
+          return full;
+        }
+      );
+      if (!replacedAny) break;
+    }
+    return expr;
+  };
+
+  const expandedDeliveryFormula = deliveryFormula
+    ? inlineHelperFormulas(
+        deliveryFormula,
+        2,
+        new Set(['KLTinhCuoc', 'TLThucTe', 'KLQuyDoi', 'Tuyen', 'PhiGiaoHang'])
+      )
+    : undefined;
+
+  // Parse Route/Zone Excel formulas (VLOOKUP, XLOOKUP, INDEX/MATCH, IF/IFS, helper columns, any Zone sheet name)
+  const zoneColHints: {
+    zoneKeyColIdx?: number;
+    zoneLookupCol1Based?: number;
+    urbanCol1Based?: number;
+  } = {};
   let detectedFormulaOrientation: 'row_to_col' | 'col_to_row' | undefined;
   let routeFormulaRules: RouteFormulaRules | undefined;
 
-  const parseVlookupAbsCol1Based = (formula: string, sheetRegex: RegExp): number | undefined => {
-    const m = formula.match(
-      /VLOOKUP\(\s*[^,]+,\s*(?:[^,!]*!)?\$?([A-Z]{1,3})(?:\$?\d+)?(?::\$?[A-Z]{1,3}(?:\$?\d+)?)?\s*,\s*(\d+)\s*,/i
-    );
-    if (!m || !sheetRegex.test(formula)) return undefined;
-    const startColIdx = XLSX.utils.decode_col(m[1].toUpperCase());
-    return startColIdx + Number(m[2]);
+  const isZoneOrAuxiliarySheet = (sheetRef: string): boolean => {
+    if (!sheetRef) return false;
+    const normRef = normToken(sheetRef);
+    const normZone = normToken(sheetHints?.zoneSheet || '');
+    const normRoute = normToken(sheetHints?.routeSheet || '');
+    const normPrice = normToken(sheetHints?.priceSheet || '');
+    if (normZone && normRef === normZone) return true;
+    if (/zone|vung|khuvuc|phanvung|area/i.test(normRef)) return true;
+    if (normRoute && normRef === normRoute) return false;
+    if (normPrice && normRef === normPrice) return false;
+    if (/^(route|tuyen|price|banggia)$/.test(normRef)) return false;
+    return true;
+  };
+
+  const isRouteSheetRef = (sheetRef: string): boolean => {
+    if (!sheetRef) return false;
+    const normRef = normToken(sheetRef);
+    const normRoute = normToken(sheetHints?.routeSheet || '');
+    if (normRoute && normRef === normRoute) return true;
+    return /route|tuyen/i.test(normRef);
+  };
+
+  const extractFirstColLetterFromExpr = (expr: string): string | null => {
+    const m = expr.match(/(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/);
+    return m ? m[1].toUpperCase() : null;
+  };
+
+  const parseLookupHint = (
+    formula: string,
+    acceptSheetFn: (sheetName: string) => boolean
+  ): { lookupExpr: string; keyColIdx: number; returnCol1Based: number } | undefined => {
+    for (const call of extractFunctionCalls(formula, 'VLOOKUP')) {
+      if (call.args.length < 3) continue;
+      const rng = parseSheetRangeArg(call.args[1]);
+      const colNum = Number(call.args[2].replace(/[^0-9]/g, ''));
+      if (rng && colNum >= 1 && (!rng.sheetName || acceptSheetFn(rng.sheetName))) {
+        return {
+          lookupExpr: call.args[0],
+          keyColIdx: rng.c1,
+          returnCol1Based: rng.c1 + colNum,
+        };
+      }
+    }
+    for (const call of extractFunctionCalls(formula, 'XLOOKUP')) {
+      if (call.args.length < 3) continue;
+      const keyRng = parseSheetRangeArg(call.args[1]);
+      const retRng = parseSheetRangeArg(call.args[2]);
+      if (
+        keyRng &&
+        retRng &&
+        (!keyRng.sheetName || acceptSheetFn(keyRng.sheetName)) &&
+        (!retRng.sheetName || acceptSheetFn(retRng.sheetName))
+      ) {
+        return {
+          lookupExpr: call.args[0],
+          keyColIdx: keyRng.c1,
+          returnCol1Based: retRng.c1 + 1,
+        };
+      }
+    }
+    for (const call of extractFunctionCalls(formula, 'INDEX')) {
+      if (call.args.length < 2) continue;
+      const retRng = parseSheetRangeArg(call.args[0]);
+      if (!retRng || (retRng.sheetName && !acceptSheetFn(retRng.sheetName))) continue;
+      const matchCalls = extractFunctionCalls(call.args[1], 'MATCH');
+      if (matchCalls.length === 0 || matchCalls[0].args.length < 2) continue;
+      const keyRng = parseSheetRangeArg(matchCalls[0].args[1]);
+      if (!keyRng) continue;
+      let retColIdx = retRng.c1;
+      if (retRng.c1 !== retRng.c2 && call.args.length >= 3 && /^\d+$/.test(call.args[2].trim())) {
+        retColIdx = retRng.c1 + Number(call.args[2].trim()) - 1;
+      }
+      return {
+        lookupExpr: matchCalls[0].args[0],
+        keyColIdx: keyRng.c1,
+        returnCol1Based: retColIdx + 1,
+      };
+    }
+    return undefined;
   };
 
   for (const zf of [vungDenFormula, vungDiFormula].filter(Boolean)) {
-    const absCol = parseVlookupAbsCol1Based(zf, /Zone/i);
-    if (absCol && !zoneColHints.zoneLookupCol1Based) {
-      zoneColHints.zoneLookupCol1Based = absCol;
+    const hint = parseLookupHint(zf, isZoneOrAuxiliarySheet);
+    if (hint) {
+      if (zoneColHints.zoneKeyColIdx === undefined) zoneColHints.zoneKeyColIdx = hint.keyColIdx;
+      if (!zoneColHints.zoneLookupCol1Based) zoneColHints.zoneLookupCol1Based = hint.returnCol1Based;
     }
   }
 
   if (routeFormula) {
-    const sameProvMatch = routeFormula.match(
-      /IF\(\s*@?([A-Z]{1,3})\d+\s*=\s*([A-Z]{1,3})\d+\s*,\s*"([^"]+)"/i
-    );
-    const sameProvincePrefix = sameProvMatch
-      ? sameProvMatch[3].replace(/[-–_\s]+$/, '').trim()
-      : undefined;
-
+    // 1. Check 2D Route matrix orientation on raw routeFormula before inlining VungDi/VungDen
     const xlookup2DMatch = routeFormula.match(
-      /XLOOKUP\(\s*([A-Z]{1,3})\d+\s*,\s*[^,]*,\s*XLOOKUP\(\s*([A-Z]{1,3})\d+/i
+      /XLOOKUP\(\s*[^,]*(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+[^,]*,\s*[^,]*,\s*XLOOKUP\(\s*[^,]*(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/i
     );
     if (xlookup2DMatch) {
       const k1 = colLetterToKey.get(xlookup2DMatch[1].toUpperCase());
       const k2 = colLetterToKey.get(xlookup2DMatch[2].toUpperCase());
       if (k1 === 'VungDi' && k2 === 'VungDen') detectedFormulaOrientation = 'row_to_col';
       else if (k1 === 'VungDen' && k2 === 'VungDi') detectedFormulaOrientation = 'col_to_row';
+    } else {
+      for (const idxCall of extractFunctionCalls(routeFormula, 'INDEX')) {
+        if (idxCall.args.length < 3) continue;
+        const arrRng = parseSheetRangeArg(idxCall.args[0]);
+        if (arrRng && arrRng.c1 !== arrRng.c2 && (!arrRng.sheetName || isRouteSheetRef(arrRng.sheetName))) {
+          const rMatch = extractFunctionCalls(idxCall.args[1], 'MATCH')[0];
+          const cMatch = extractFunctionCalls(idxCall.args[2], 'MATCH')[0];
+          if (rMatch && cMatch) {
+            const l1 = extractFirstColLetterFromExpr(rMatch.args[0]);
+            const l2 = extractFirstColLetterFromExpr(cMatch.args[0]);
+            const k1 = l1 ? colLetterToKey.get(l1) : '';
+            const k2 = l2 ? colLetterToKey.get(l2) : '';
+            if (k1 === 'VungDi' && k2 === 'VungDen') detectedFormulaOrientation = 'row_to_col';
+            else if (k1 === 'VungDen' && k2 === 'VungDi') detectedFormulaOrientation = 'col_to_row';
+          }
+        }
+      }
     }
 
-    const urbanVlookupMatch = routeFormula.match(
-      /VLOOKUP\(\s*([A-Z]{1,3})\d+\s*,\s*(?:[^,!]*Zone[^,!]*!)?\$?([A-Z]{1,3})(?:\$?\d+)?(?::\$?[A-Z]{1,3}(?:\$?\d+)?)?\s*,\s*(\d+)\s*,\s*(?:0|FALSE)\s*\)\s*=\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"/i
+    // Inline same-sheet helper columns (e.g., AT5 holding Zone lookup) while keeping input/zone cols intact
+    const expandedRouteFormula = inlineHelperFormulas(routeFormula, 2);
+
+    const sameProvConcatMatch = expandedRouteFormula.match(
+      /(?:IF|IFS)\([^,]*?(?:TRIM\()?\s*@?\$?([A-Z]{1,3})\$?\d+\)?\s*=\s*(?:TRIM\()?\s*@?\$?([A-Z]{1,3})\$?\d+\)?\s*,\s*"([^"]+)"\s*&/i
     );
-    if (urbanVlookupMatch) {
-      const lookupColLetter = urbanVlookupMatch[1].toUpperCase();
-      const startZoneColIdx = XLSX.utils.decode_col(urbanVlookupMatch[2].toUpperCase());
-      zoneColHints.urbanCol1Based = startZoneColIdx + Number(urbanVlookupMatch[3]);
-      const lookupKey = colLetterToKey.get(lookupColLetter);
+    const sameProvDirectMatch = !sameProvConcatMatch
+      ? expandedRouteFormula.match(
+          /(?:IF|IFS)\([^,]*?(?:TRIM\()?\s*@?\$?([A-Z]{1,3})\$?\d+\)?\s*=\s*(?:TRIM\()?\s*@?\$?([A-Z]{1,3})\$?\d+\)?\s*,\s*"([^"]+)"\s*,/i
+        )
+      : null;
+    const rawSameProvStr = sameProvConcatMatch
+      ? sameProvConcatMatch[3]
+      : sameProvDirectMatch
+        ? sameProvDirectMatch[3]
+        : '';
+    const sameProvSepMatch = rawSameProvStr.match(/([-–_ ]+)$/);
+    const sameProvincePrefix = rawSameProvStr
+      ? rawSameProvStr.replace(/[-–_\s]+$/, '').trim()
+      : undefined;
+    const sameProvinceDirect = Boolean(sameProvDirectMatch && !sameProvConcatMatch);
+
+    // 2. Parse IF(ZoneLookup = / <> "Val", "A", "B") OR IFS(...) OR direct & "-" & ZoneLookup
+    let urbanMatchValue: string | undefined;
+    let ruralMatchValue: string | undefined;
+    let urbanLabel: string | undefined;
+    let ruralLabel: string | undefined;
+    let urbanLookupField: 'DenQuan' | 'DenTinh' = 'DenQuan';
+    let urbanRuralSeparator: string | undefined = sameProvSepMatch ? sameProvSepMatch[1] : undefined;
+
+    const looksUrbanTag = (s: string) => /\b(urban|noithanh|noi_thanh|inner|nt)\b/i.test(normToken(s));
+    const looksRuralTag = (s: string) => /\b(rural|ngoaithanh|ngoai_thanh|outer|ngt)\b/i.test(normToken(s));
+
+    const tryParseZoneIfBranch = (condExpr: string, trueValExpr: string, falseValExpr: string): boolean => {
+      const cmpM = condExpr.match(/^(.+?)\s*(<>|=)\s*"([^"]+)"\s*$/);
+      if (!cmpM) return false;
+      const lhs = cmpM[1].trim();
+      const op = cmpM[2];
+      const matchVal = cmpM[3].trim();
+      const tLblM = trueValExpr.trim().match(/^"([^"]+)"$/);
+      const fLblM = falseValExpr.trim().match(/^"([^"]+)"$/);
+      if (!tLblM || !fLblM) return false;
+      const tLbl = tLblM[1].trim();
+      const fLbl = fLblM[1].trim();
+
+      const hint = parseLookupHint(lhs, isZoneOrAuxiliarySheet);
+      if (!hint) return false;
+
+      zoneColHints.urbanCol1Based = hint.returnCol1Based;
+      if (zoneColHints.zoneKeyColIdx === undefined) zoneColHints.zoneKeyColIdx = hint.keyColIdx;
+      const refCol = extractFirstColLetterFromExpr(hint.lookupExpr);
+      const lookupKey = refCol ? colLetterToKey.get(refCol) : '';
+      urbanLookupField = lookupKey === 'DenTinh' ? 'DenTinh' : 'DenQuan';
+
+      if (op === '<>') {
+        // IF(lookup <> "Val", trueLbl, falseLbl): falseLbl matches "Val", trueLbl does NOT match "Val"
+        if (looksRuralTag(fLbl) || looksUrbanTag(tLbl)) {
+          ruralMatchValue = matchVal;
+          urbanLabel = tLbl;
+          ruralLabel = fLbl;
+        } else {
+          urbanMatchValue = matchVal;
+          ruralLabel = tLbl;
+          urbanLabel = fLbl;
+        }
+      } else {
+        // IF(lookup = "Val", trueLbl, falseLbl): trueLbl matches "Val"
+        if (looksRuralTag(tLbl) || looksUrbanTag(fLbl)) {
+          ruralMatchValue = matchVal;
+          ruralLabel = tLbl;
+          urbanLabel = fLbl;
+        } else {
+          urbanMatchValue = matchVal;
+          urbanLabel = tLbl;
+          ruralLabel = fLbl;
+        }
+      }
+      return true;
+    };
+
+    for (const ifCall of extractFunctionCalls(expandedRouteFormula, 'IF')) {
+      if (ifCall.args.length >= 3 && tryParseZoneIfBranch(ifCall.args[0], ifCall.args[1], ifCall.args[2])) {
+        break;
+      }
+    }
+
+    if (!urbanLabel) {
+      for (const ifsCall of extractFunctionCalls(expandedRouteFormula, 'IFS')) {
+        if (ifsCall.args.length >= 4 && /^(TRUE|1\s*=\s*1)$/i.test(ifsCall.args[2].trim())) {
+          if (tryParseZoneIfBranch(ifsCall.args[0], ifsCall.args[1], ifsCall.args[3])) {
+            break;
+          }
+        }
+      }
+    }
+
+    // Fallback: direct concatenation "& '-' & VLOOKUP/XLOOKUP/INDEX(Zone!...)" where Zone col stores Urban/Rural directly
+    if (!urbanLabel) {
+      const directConcatM = expandedRouteFormula.match(/&\s*"([-–_ ])"\s*&\s*([^&]+)/);
+      if (directConcatM) {
+        const hint = parseLookupHint(directConcatM[2], isZoneOrAuxiliarySheet);
+        if (hint) {
+          urbanRuralSeparator = directConcatM[1];
+          zoneColHints.urbanCol1Based = hint.returnCol1Based;
+          if (zoneColHints.zoneKeyColIdx === undefined) zoneColHints.zoneKeyColIdx = hint.keyColIdx;
+          const refCol = extractFirstColLetterFromExpr(hint.lookupExpr);
+          const lookupKey = refCol ? colLetterToKey.get(refCol) : '';
+          urbanLookupField = lookupKey === 'DenTinh' ? 'DenTinh' : 'DenQuan';
+          urbanMatchValue = 'Urban';
+          urbanLabel = 'Urban';
+          ruralLabel = 'Rural';
+        }
+      }
+    }
+
+    if (!urbanRuralSeparator) {
+      const sepMatch = expandedRouteFormula.match(/&\s*"([-–_ ])"\s*&\s*(?:IF|IFS)\(/i);
+      if (sepMatch) urbanRuralSeparator = sepMatch[1];
+    }
+
+    if (urbanLabel && ruralLabel) {
       routeFormulaRules = {
         sameProvincePrefix,
+        sameProvinceDirect,
         appendUrbanRural: true,
-        urbanMatchValue: urbanVlookupMatch[4],
-        urbanLabel: urbanVlookupMatch[5],
-        ruralLabel: urbanVlookupMatch[6],
-        urbanLookupField: lookupKey === 'DenTinh' ? 'DenTinh' : 'DenQuan',
+        ...(urbanRuralSeparator ? { urbanRuralSeparator } : {}),
+        ...(urbanMatchValue ? { urbanMatchValue } : {}),
+        ...(ruralMatchValue ? { ruralMatchValue } : {}),
+        urbanLabel,
+        ruralLabel,
+        urbanLookupField,
       };
     } else if (sameProvincePrefix) {
-      routeFormulaRules = { sameProvincePrefix };
+      routeFormulaRules = { sameProvincePrefix, sameProvinceDirect };
     }
 
     const activeRouteCol = selectedColByKey.get('Tuyen');
@@ -2340,10 +3797,15 @@ function learnFromDataBiSheet(
         ruleBits.push(`cùng Tỉnh → "${routeFormulaRules.sameProvincePrefix}"`);
       }
       if (detectedFormulaOrientation) {
-        ruleBits.push(`XLOOKUP ma trận (${detectedFormulaOrientation === 'row_to_col' ? 'Dòng Vùng đi × Cột Vùng đến' : 'Cột Vùng đi × Dòng Vùng đến'})`);
+        ruleBits.push(
+          `Ma trận Route (${detectedFormulaOrientation === 'row_to_col' ? 'Dòng Vùng đi × Cột Vùng đến' : 'Cột Vùng đi × Dòng Vùng đến'})`
+        );
       }
       if (routeFormulaRules.appendUrbanRural) {
-        ruleBits.push(`ghép -${routeFormulaRules.urbanLabel}/-${routeFormulaRules.ruralLabel} theo cột ${zoneColHints.urbanCol1Based} sheet Zone`);
+        const sep = routeFormulaRules.urbanRuralSeparator ?? '-';
+        ruleBits.push(
+          `ghép ${sep}${routeFormulaRules.urbanLabel}/${sep}${routeFormulaRules.ruralLabel} theo cột ${zoneColHints.urbanCol1Based || '?'} sheet Zone`
+        );
       }
       notes.push(`Đã học công thức Tuyến tại ${colNote}: ${ruleBits.join(', ')}.`);
     }
@@ -2375,11 +3837,13 @@ function learnFromDataBiSheet(
   // Trace delivery + intermediate weight rounding/excess formulas
   const deliveryChain = [
     ...collectChainedFormulas(deliveryFormula, 2),
+    expandedDeliveryFormula || '',
     weightRoundFormula,
     weightExcessFormula,
     kltcFormula,
   ].filter(Boolean);
   const combinedDeliveryStr = deliveryChain.join(' || ');
+  const deliveryStrForMode = expandedDeliveryFormula || deliveryFormula;
 
   if (combinedDeliveryStr) {
     const usesTL = referencesColKeyInList(deliveryChain, 'TLThucTe');
@@ -2428,19 +3892,64 @@ function learnFromDataBiSheet(
         detectedExcessRounding = 'round_total_first';
       }
     } else if (
-      /\*\s*(VLOOKUP|XLOOKUP|INDEX|IFS|IF)\(/i.test(deliveryFormula) ||
-      /(VLOOKUP|XLOOKUP|INDEX)\([^)]+\)\s*\*/i.test(deliveryFormula)
+      /\*\s*(VLOOKUP|XLOOKUP|INDEX|IFS|IF)\(/i.test(deliveryStrForMode) ||
+      /(VLOOKUP|XLOOKUP|INDEX)\([^)]+\)\s*\*/i.test(deliveryStrForMode)
     ) {
       detectedFormulaMode = 'total_times_rate';
       notes.push('Phát hiện công thức lấy Tổng khối lượng × Đơn giá khung.');
-    } else if (/^(IF|IFS|VLOOKUP|XLOOKUP|INDEX)\(/i.test(deliveryFormula.trim())) {
+    } else if (/^(?:IFERROR\()?(?:IF|IFS|VLOOKUP|XLOOKUP|INDEX)\(/i.test(deliveryStrForMode.trim())) {
       detectedFormulaMode = 'flat_bracket';
     }
   }
 
+  // Preserve raw gram weight reading if KLTinhCuoc selected a g->kg formula column OR an uncached formula column
+  const activeKltcCand = selectedColByKey.get('KLTinhCuoc');
+  const kltcChain = activeKltcCand?.sampleFormula
+    ? collectChainedFormulas(activeKltcCand.sampleFormula, 2)
+    : [];
+  const kltcChainStr = kltcChain.join(' || ');
+  let rawGramFallbackColIdx: number | undefined;
+  let kltcFormulaConvertsToKg = false;
+  if (activeKltcCand?.hasFormula && activeKltcCand.sampleFormula) {
+    kltcFormulaConvertsToKg =
+      /\/\s*(1000|500)\b|ROUNDUP\([^)]*\/\s*1000|CEILING\([^)]*\/\s*1000/i.test(
+        kltcChainStr
+      ) ||
+      (/\bkg\b|\(kg\)/i.test(activeKltcCand.rawHeader) &&
+        !/\bg\b|\(g\)|\bgram/i.test(activeKltcCand.rawHeader));
+    if (kltcFormulaConvertsToKg || activeKltcCand.uncachedFormula) {
+      const staticKltc = (allCandidatesByKey.get('KLTinhCuoc') || []).find(
+        (x) => !x.hasFormula && x.nonEmptyCount > 0
+      );
+      if (staticKltc) {
+        rawGramFallbackColIdx = staticKltc.colIdx;
+      } else if (!/MAX\(/i.test(activeKltcCand.sampleFormula)) {
+        const refM = activeKltcCand.sampleFormula.match(/(?<![A-Za-z0-9_!'])\$?([A-Z]{1,3})\$?\d+/);
+        const refCand = refM ? colInfoByLetter.get(refM[1].toUpperCase()) : undefined;
+        if (refCand && !refCand.hasFormula && refCand.nonEmptyCount > 0) {
+          rawGramFallbackColIdx = refCand.colIdx;
+        }
+      } else if (
+        referencesColKeyInList(kltcChain, 'TLThucTe') &&
+        referencesColKeyInList(kltcChain, 'KLQuyDoi')
+      ) {
+        weightField = 'MAX_TL_KL';
+      }
+    }
+  }
+
   // Detect weight unit from raw input header label e.g. "(kg)"
-  const weightHeaderRaw = (rawHeadersByKey.get(weightField) || rawHeadersByKey.get('KLTinhCuoc') || '').toLowerCase();
-  if (/\(kg\)|\bkg\b/i.test(weightHeaderRaw) && !/\(g\)|\bgram/i.test(weightHeaderRaw)) {
+  const rawWeightHeaderForUnit =
+    rawGramFallbackColIdx !== undefined
+      ? String(
+          readCellVal(ws, dense, headerRow, rawGramFallbackColIdx, resolveMerge) ?? ''
+        ).toLowerCase()
+      : (rawHeadersByKey.get(weightField) || rawHeadersByKey.get('KLTinhCuoc') || '').toLowerCase();
+  if (
+    (/\((?:kg)\)|\bkg\b/i.test(rawWeightHeaderForUnit) &&
+      !/\((?:g)\)|\bgram/i.test(rawWeightHeaderForUnit)) ||
+    (kltcFormulaConvertsToKg && rawGramFallbackColIdx === undefined && !activeKltcCand?.uncachedFormula)
+  ) {
     weightUnit = 'kg';
   }
 
@@ -2525,7 +4034,10 @@ function learnFromDataBiSheet(
 
     const tl = getNum('TLThucTe');
     const klqd = getNum('KLQuyDoi');
-    const kltc = getNum('KLTinhCuoc');
+    const kltc =
+      rawGramFallbackColIdx !== undefined
+        ? parseNum(readCellVal(ws, dense, r, rawGramFallbackColIdx)) || getNum('KLTinhCuoc')
+        : getNum('KLTinhCuoc');
     const kl = kltc || Math.max(tl, klqd);
     const phiGiao = getNum('PhiGiaoHang');
     const tongCuoc = getNum('TongCuoc');
@@ -2543,6 +4055,11 @@ function learnFromDataBiSheet(
     ) {
       continue;
     }
+
+    const tuyenCand = selectedColByKey.get('Tuyen');
+    const userOverrodeTuyen = Boolean(
+      tuyenCand && colRoleOverrides?.[tuyenCand.colLetter] === 'Tuyen'
+    );
 
     const rowObj: SampleOrderRow = {
       MaKH: getStr('MaKH'),
@@ -2576,7 +4093,8 @@ function learnFromDataBiSheet(
       _fileKhaiGia: getNum('PhiDVKhiaGia'),
       _fileVungDi: getStr('VungDi'),
       _fileVungDen: getStr('VungDen'),
-      _hasFormulaTuyen: Boolean(selectedColByKey.get('Tuyen')?.hasFormula),
+      _hasFormulaTuyen: Boolean(tuyenCand?.hasFormula),
+      _userSelectedTuyen: userOverrodeTuyen,
       _source: 'data_bi',
     };
 
@@ -2671,6 +4189,20 @@ function learnFromDataBiSheet(
     );
   }
 
+  const selectedHeaders: Record<string, string> = {};
+  for (const [k, cand] of selectedColByKey.entries()) {
+    if (cand.rawHeader) selectedHeaders[k] = cand.rawHeader;
+  }
+  const activeRouteCand = selectedColByKey.get('Tuyen');
+  const activeWeightCand = selectedColByKey.get(weightField) || selectedColByKey.get('KLTinhCuoc');
+  const staticWeightFallbackHeader =
+    rawGramFallbackColIdx !== undefined
+      ? String(readCellVal(ws, dense, headerRow, rawGramFallbackColIdx, resolveMerge) ?? '').trim() || undefined
+      : (allCandidatesByKey.get('KLTinhCuoc') || []).find((x) => !x.hasFormula && x.nonEmptyCount > 0)
+          ?.rawHeader;
+  const routeSourceMode: 'formula_rules' | 'raw_column' =
+    activeRouteCand && !activeRouteCand.hasFormula ? 'raw_column' : 'formula_rules';
+
   return {
     sampleRows,
     detectedMaKH: detectedMaKH || undefined,
@@ -2678,7 +4210,11 @@ function learnFromDataBiSheet(
     zoneSourceField,
     routeFormulaRules,
     zoneColHints:
-      zoneColHints.zoneLookupCol1Based || zoneColHints.urbanCol1Based ? zoneColHints : undefined,
+      zoneColHints.zoneKeyColIdx !== undefined ||
+      zoneColHints.zoneLookupCol1Based ||
+      zoneColHints.urbanCol1Based
+        ? zoneColHints
+        : undefined,
     detectedFormulaOrientation,
     weightField,
     weightUnit,
@@ -2693,7 +4229,16 @@ function learnFromDataBiSheet(
     returnStatuses: returnStatusSet.size > 0 ? Array.from(returnStatusSet) : undefined,
     insPct,
     insThreshold,
+    selectedHeaders,
+    routeSourceMode,
+    routeColLetter: activeRouteCand?.colLetter,
+    routeRawHeader: activeRouteCand?.rawHeader,
+    weightSourceRawHeader:
+      activeWeightCand && !activeWeightCand.hasFormula
+        ? activeWeightCand.rawHeader
+        : staticWeightFallbackHeader,
     detectedFormulaColumns,
+    expandedDeliveryFormula,
     formulaSamples,
     diagnostic: {
       sheetName,
@@ -2756,7 +4301,10 @@ function mergeDataBiAndBKSamples(
         TrangThai: dRow.TrangThai || bk.TrangThai,
         KLTinhCuoc: dRow.KLTinhCuoc || bk.KLTinhCuoc,
         GiaTriKhaiGia: dRow.GiaTriKhaiGia || bk.GiaTriKhaiGia,
-        Tuyen: dRow._hasFormulaTuyen && dRow.Tuyen ? dRow.Tuyen : bk.Tuyen || dRow.Tuyen,
+        Tuyen:
+          (dRow._hasFormulaTuyen || dRow._userSelectedTuyen) && dRow.Tuyen
+            ? dRow.Tuyen
+            : bk.Tuyen || dRow.Tuyen,
         PhiGiaoHang: bk.PhiGiaoHang || dRow.PhiGiaoHang,
         PhiTraHang: bk.PhiTraHang || dRow.PhiTraHang,
         PhiDVKhiaGia: bk.PhiDVKhiaGia || dRow.PhiDVKhiaGia,
@@ -2797,6 +4345,10 @@ export function verifyLearnedConfig(
   let sampleZoneTotal = 0;
   let sampleZoneMatch = 0;
   let sampleSurchargeMatch = 0;
+  const samplesList: SampleOrderVerificationRow[] = [];
+  const priceCodeSet = new Set(
+    (cfg.prices || []).map((p) => getZoneOrRouteKey(p.code)).filter(Boolean)
+  );
   const mismatches: SampleVerificationMismatch[] = [];
   let comparableCount = 0;
 
@@ -2844,9 +4396,11 @@ export function verifyLearnedConfig(
 
     const calc = calculateOrderCharges(row, cfg);
     const fileRoute = skipRoute ? '' : String(row.Tuyen || '').trim();
+    const routeMatched =
+      !fileRoute || getZoneOrRouteKey(calc.routeCode) === getZoneOrRouteKey(fileRoute);
     if (fileRoute) {
       sampleRouteTotal++;
-      if (getZoneOrRouteKey(calc.routeCode) === getZoneOrRouteKey(fileRoute)) {
+      if (routeMatched) {
         sampleRouteMatch++;
       }
     }
@@ -2876,41 +4430,97 @@ export function verifyLearnedConfig(
     if (feeMatches) sampleFeeOnlyMatch++;
     if (vsvxMatches && returnMatches && insMatches) sampleSurchargeMatch++;
 
+    // Enforce route matching when the sample's Tuyen came from a Data BI formula, user selection, or matches a Price tier key
+    const enforceRouteMatch = Boolean(
+      !skipRoute &&
+        fileRoute &&
+        (row._hasFormulaTuyen ||
+          row._userSelectedTuyen ||
+          priceCodeSet.has(getZoneOrRouteKey(fileRoute)))
+    );
+
     const rowExactMatch =
-      verificationTarget === 'fee'
+      (!enforceRouteMatch || routeMatched) &&
+      (verificationTarget === 'fee'
         ? feeMatches
         : verificationTarget === 'total'
           ? totalMatches
-          : true;
+          : true);
+
+    const reasons: string[] = [];
+    if (!rowExactMatch) {
+      if (!zoneMatches) {
+        reasons.push(
+          `Lệch Vùng (${calc.vungDi || '?'}→${calc.vungDen || '?'} ≠ ${fileVungDi || '?'}→${fileVungDen || '?'})`
+        );
+      }
+      if (!routeMatched && fileRoute) {
+        reasons.push(`Lệch Tuyến (${calc.routeCode} ≠ ${fileRoute})`);
+      }
+      if (calc.phiGiaoHang === 0 && fileFee > 0) {
+        if ((Number(row.KLTinhCuoc) || 0) <= 0 && (Number(row.TLThucTe) || 0) <= 0 && (Number(row.KLQuyDoi) || 0) <= 0) {
+          reasons.push('KL tính cước = 0');
+        } else if (!priceCodeSet.has(getZoneOrRouteKey(calc.routeCode))) {
+          reasons.push(`Không khớp tuyến "${calc.routeCode}" trong bảng Price`);
+        } else {
+          reasons.push('Phí giao tính = 0 (kiểm tra khung kg trong Price)');
+        }
+      } else if (!feeMatches) {
+        reasons.push('Lệch Phí Giao');
+      }
+      if (verificationTarget === 'total') {
+        if (!vsvxMatches) reasons.push('Lệch VSVX');
+        if (!returnMatches) reasons.push('Lệch Trả hàng');
+        if (!insMatches) reasons.push('Lệch Khai giá');
+      }
+      if (reasons.length === 0) {
+        reasons.push(
+          verificationTarget === 'fee' ? 'Lệch Phí Giao hàng' : 'Lệch Tổng cước / Phí khác'
+        );
+      }
+    }
+
+    const diffVal =
+      verificationTarget === 'fee'
+        ? calc.phiGiaoHang - fileFee
+        : fileTotal > 0
+          ? calc.tongCuocBK - fileTotal
+          : calc.phiGiaoHang - fileFee;
+
+    if (samplesList.length < 200) {
+      samplesList.push({
+        maDH: String(row.MaDH || ''),
+        tuTinh: String(row.TuTinh || ''),
+        denTinh: String(row.DenTinh || ''),
+        denQuan: String(row.DenQuan || ''),
+        routeLearned: calc.routeCode,
+        routeInFile: fileRoute,
+        routeMatched,
+        vungDiLearned: calc.vungDi,
+        vungDiInFile: fileVungDi,
+        vungDenLearned: calc.vungDen,
+        vungDenInFile: fileVungDen,
+        weightGrams: Number(row.KLTinhCuoc) || 0,
+        billedKg: calc.billedKg,
+        phiGiaoLearned: calc.phiGiaoHang,
+        phiGiaoInFile: fileFee,
+        phiVsvxLearned: calc.phiVSVX,
+        phiVsvxInFile: fileVsvx,
+        phiTraHangLearned: calc.phiTraHang,
+        phiTraHangInFile: fileTraHang,
+        phiKhaiGiaLearned: calc.phiKhaiGia,
+        phiKhaiGiaInFile: fileKhaiGia,
+        tongCuocLearned: calc.tongCuocBK,
+        tongCuocInFile: fileTotal,
+        diff: diffVal,
+        isMatched: rowExactMatch,
+        reasons,
+      });
+    }
 
     if (rowExactMatch) {
       sampleExactMatch++;
     } else if (mismatches.length < 25) {
-      const reasons: string[] = [];
-      if (!zoneMatches) {
-        reasons.push(`Lệch Vùng (${calc.vungDi || '?'}→${calc.vungDen || '?'} ≠ ${fileVungDi || '?'}→${fileVungDen || '?'})`);
-      }
-      if (fileRoute && getZoneOrRouteKey(calc.routeCode) !== getZoneOrRouteKey(fileRoute)) {
-        reasons.push(`Lệch Tuyến (${calc.routeCode} ≠ ${fileRoute})`);
-      }
-      if (!feeMatches) {
-        reasons.push('Lệch Phí Giao');
-      }
-      if (verificationTarget === 'total') {
-        if (!vsvxMatches) {
-          reasons.push('Lệch VSVX');
-        }
-        if (!returnMatches) {
-          reasons.push('Lệch Trả hàng');
-        }
-        if (!insMatches) {
-          reasons.push('Lệch Khai giá');
-        }
-      }
-      if (reasons.length === 0) {
-        reasons.push(verificationTarget === 'fee' ? 'Lệch Phí Giao hàng' : 'Lệch Tổng cước / Phí khác');
-      }
-
       mismatches.push({
         maDH: String(row.MaDH || ''),
         routeLearned: calc.routeCode,
@@ -2930,12 +4540,7 @@ export function verifyLearnedConfig(
         phiKhaiGiaInFile: fileKhaiGia,
         tongCuocLearned: calc.tongCuocBK,
         tongCuocInFile: fileTotal,
-        diff:
-          verificationTarget === 'fee'
-            ? calc.phiGiaoHang - fileFee
-            : fileTotal > 0
-              ? calc.tongCuocBK - fileTotal
-              : calc.phiGiaoHang - fileFee,
+        diff: diffVal,
         reasons,
       });
     }
@@ -2952,6 +4557,7 @@ export function verifyLearnedConfig(
     sampleSurchargeMatch,
     verificationTarget,
     mismatches,
+    samples: samplesList,
   };
 }
 
@@ -3235,10 +4841,12 @@ export function learnTariffFromWorkbook(
   // 2. Parse dynamic Price table so we know valid route codes for 2D matrix detection
   let weightBrackets: WeightBracket[] = [];
   let prices: PriceTier[] = [];
+  let priceBracketColIdxById = new Map<string, number>();
   if (mapping.priceSheet && wb.Sheets[mapping.priceSheet]) {
     const pr = parsePriceSheet(wb.Sheets[mapping.priceSheet]);
     weightBrackets = pr.brackets;
     prices = pr.prices;
+    priceBracketColIdxById = pr.bracketColIdxById;
     if (pr.prices.length > 0) {
       learnedNotes.push(
         `Đã đọc ${pr.prices.length} tuyến và ${pr.brackets.length} khung cân nặng (${pr.brackets.map((b) => b.label).join(' | ')}) từ sheet "${mapping.priceSheet}".`
@@ -3249,12 +4857,14 @@ export function learnTariffFromWorkbook(
     questionsForUser.push('Chưa chọn sheet Đơn giá (Price) để đọc khung cân nặng và giá.');
   }
 
-  // 3. Learn formulas & samples from Data BI FIRST so Zone/Route parsing receives formula column hints
+  // 3. Learn formulas & samples from Data BI FIRST so Zone/Route/Price parsing receives formula column hints
   let dataBiLearn: DataBiFormulaLearning = {
     sampleRows: [],
     zoneSourceField: 'quan_then_tinh',
     weightField: 'KLTinhCuoc',
     weightUnit: 'g',
+    selectedHeaders: {},
+    routeSourceMode: 'formula_rules',
     detectedFormulaColumns: [],
     formulaSamples: {},
     diagnostic: {
@@ -3275,13 +4885,43 @@ export function learnTariffFromWorkbook(
     dataBiLearn = learnFromDataBiSheet(
       wb.Sheets[mapping.dataBiSheet],
       mapping.dataBiSheet,
-      colRoleOverrides
+      colRoleOverrides,
+      {
+        priceSheet: mapping.priceSheet,
+        routeSheet: mapping.routeSheet,
+        zoneSheet: mapping.zoneSheet,
+      }
     );
     learnedNotes.push(...dataBiLearn.notes);
+    if (inspection.isBinaryXlsb && dataBiLearn.detectedFormulaColumns.length === 0) {
+      questionsForUser.push(
+        'File đang ở định dạng nhị phân .xlsb nên trình duyệt không đọc được chuỗi công thức Excel. Hãy mở bằng Excel và Save As sang .xlsx nếu muốn hệ thống học trực tiếp các cột hàm.'
+      );
+    }
   } else {
     questionsForUser.push(
       'Chưa ghép sheet "data bi" — cần sheet data bi và BK có đơn mẫu để đối chiếu khớp 100%.'
     );
+  }
+
+  // Refine weightBrackets & multi-base links directly from Excel deliveryFormula (including expanded helper references)
+  const rawDeliveryFormula =
+    dataBiLearn.expandedDeliveryFormula ||
+    dataBiLearn.formulaSamples.deliveryFormula ||
+    meta.bkFormulas.deliveryFormula ||
+    '';
+  if (rawDeliveryFormula && weightBrackets.length > 0 && priceBracketColIdxById.size > 0) {
+    const appliedFromFormula = applyDeliveryFormulaToBrackets(
+      rawDeliveryFormula,
+      mapping.priceSheet || 'Price',
+      weightBrackets,
+      priceBracketColIdxById
+    );
+    if (appliedFromFormula) {
+      learnedNotes.push(
+        'Đã đối chiếu công thức Phí giao hàng trong Data BI để khớp chính xác từng mốc trọn gói và phần vượt trên sheet Price.'
+      );
+    }
   }
 
   // 4. Parse Zone & Route sheets using formula hints from Data BI (including Zone Urban/Rural column)
@@ -3359,7 +4999,7 @@ export function learnTariffFromWorkbook(
     questionsForUser.push(...rr.warnings);
   } else {
     questionsForUser.push(
-      'Chưa chọn sheet Tuyến (Route). Hệ thống tạm dùng bảng tuyến mặc định.'
+      'Chưa chọn sheet Tuyến (Route). Hệ thống sẽ học thêm quy tắc tuyến trực tiếp từ cột Tuyến trong Data BI.'
     );
   }
 
@@ -3374,6 +5014,218 @@ export function learnTariffFromWorkbook(
   );
   dataBiLearn.diagnostic.bkRowsCount = meta.bkSampleRows.length;
   dataBiLearn.diagnostic.joinedCount = joinedCount;
+
+  // Empirically enrich Route/Zone/Urban-Rural & Province-pair fallbacks from the selected Tuyen column in Data BI
+  if (!skippedVerifyFields.includes('Tuyen') && mergedSamples.length > 0) {
+    const existingZoneRouteKeys = new Set(
+      zoneRoutes.map((r) => `${getZoneOrRouteKey(r[0])}__${getZoneOrRouteKey(r[1])}`)
+    );
+    const existingAreaKeys = new Set(urbanAreaMap.map((m) => getZoneOrRouteKey(m[0])));
+    const empiricalProvMap = new Map<string, [string, string, string]>();
+
+    for (const s of mergedSamples) {
+      const sTuyen = String(s.Tuyen || '').trim();
+      if (!sTuyen) continue;
+
+      if (routeFormulaRules?.appendUrbanRural && s.DenQuan) {
+        const urbanLbl = routeFormulaRules.urbanLabel || 'Urban';
+        const ruralLbl = routeFormulaRules.ruralLabel || 'Rural';
+        const sep = routeFormulaRules.urbanRuralSeparator ?? '-';
+        const areaKey = getZoneOrRouteKey(s.DenQuan);
+        if (areaKey && !existingAreaKeys.has(areaKey)) {
+          if (sTuyen.toLowerCase().endsWith(`${sep}${urbanLbl}`.toLowerCase())) {
+            urbanAreaMap.push([s.DenQuan, routeFormulaRules.urbanMatchValue || 'Noi Thanh']);
+            existingAreaKeys.add(areaKey);
+          } else if (sTuyen.toLowerCase().endsWith(`${sep}${ruralLbl}`.toLowerCase())) {
+            urbanAreaMap.push([s.DenQuan, routeFormulaRules.ruralMatchValue || 'Ngoai Thanh']);
+            existingAreaKeys.add(areaKey);
+          }
+        }
+      }
+
+      const vDi = String(s._fileVungDi || '').trim();
+      const vDen = String(s._fileVungDen || '').trim();
+      if (vDi && vDen) {
+        const baseRoute = sTuyen.replace(/[-–_\s]+(urban|rural|noithanh|ngoaithanh|nt|ngt)$/i, '').trim();
+        const zrKey = `${getZoneOrRouteKey(vDi)}__${getZoneOrRouteKey(vDen)}`;
+        if (baseRoute && !existingZoneRouteKeys.has(zrKey)) {
+          zoneRoutes.push([vDi, vDen, baseRoute]);
+          existingZoneRouteKeys.add(zrKey);
+        }
+      }
+
+      if (s.TuTinh && s.DenTinh) {
+        const pKey = `${getProvinceCanonicalKey(s.TuTinh)}__${getProvinceCanonicalKey(s.DenTinh)}`;
+        if (pKey && !empiricalProvMap.has(pKey)) {
+          const stripped = sTuyen.replace(/[-–_\s]+(urban|rural|noithanh|ngoaithanh|nt|ngt)$/i, '').trim();
+          empiricalProvMap.set(pKey, [
+            s.TuTinh,
+            s.DenTinh,
+            routeFormulaRules?.appendUrbanRural ? stripped : sTuyen,
+          ]);
+        }
+      }
+    }
+
+    if (empiricalProvMap.size > 0) {
+      routeFormulaRules = {
+        ...(routeFormulaRules || {}),
+        ...(urbanAreaMap.length > 0 ? { urbanAreaMap } : {}),
+        empiricalProvinceRoutes: Array.from(empiricalProvMap.values()),
+      };
+    } else if (routeFormulaRules && urbanAreaMap.length > 0) {
+      routeFormulaRules = { ...routeFormulaRules, urbanAreaMap };
+    }
+  }
+
+  // Price-Driven Route Suffix Reconciler: ensure Route output matches Price tier names (e.g. LienVung-Urban / LienVung-Rural)
+  if (prices.length > 0) {
+    const priceCodeByNorm = new Map<string, string>();
+    for (const p of prices) {
+      const nk = getZoneOrRouteKey(p.code);
+      if (nk && !priceCodeByNorm.has(nk)) priceCodeByNorm.set(nk, p.code);
+    }
+
+    const baseRouteCodes = new Set(
+      (routingMode === 'zone' ? zoneRoutes : directRoutes)
+        .map((r) => getZoneOrRouteKey(r[2]))
+        .filter(Boolean)
+    );
+
+    const suffixPairCounts = new Map<string, { sep: string; suffixes: Set<string> }>();
+    let detectedUrbanSep: string | undefined;
+    let detectedUrbanLbl: string | undefined;
+    let detectedRuralLbl: string | undefined;
+
+    for (const p of prices) {
+      const m = p.code
+        .trim()
+        .match(/^(.+?)\s*(?:\(\s*([^)]+)\s*\)|([-_ /–])\s*([^\s-_()/–]+(?:\s+[^\s-_()/–]+)?))$/);
+      if (!m) continue;
+      const basePart = m[1].trim();
+      const sep = m[3] || '-';
+      const suffixPart = (m[2] || m[4] || '').trim();
+      const normSuf = normToken(suffixPart);
+      if (['urban', 'noithanh', 'inner', 'nt'].includes(normSuf)) {
+        detectedUrbanSep = sep;
+        detectedUrbanLbl = suffixPart;
+      } else if (['rural', 'ngoaithanh', 'outer', 'ngt'].includes(normSuf)) {
+        detectedUrbanSep = detectedUrbanSep || sep;
+        detectedRuralLbl = suffixPart;
+      }
+      const normBase = getZoneOrRouteKey(basePart);
+      if (baseRouteCodes.has(normBase)) {
+        const entry = suffixPairCounts.get(`${normBase}__${sep}`) || { sep, suffixes: new Set<string>() };
+        entry.suffixes.add(suffixPart);
+        suffixPairCounts.set(`${normBase}__${sep}`, entry);
+      }
+    }
+
+    // If Price has suffixed routes (e.g. LienVung-Urban / LienVung-Rural) while Route sheet has bare codes (LienVung),
+    // always ensure appendUrbanRural is active so calculateOrderCharges & Raw BI never drop the suffix.
+    const hasBareRoutesAndSuffixedPrices =
+      (detectedUrbanLbl && detectedRuralLbl) ||
+      Array.from(suffixPairCounts.values()).some((e) => e.suffixes.size >= 2);
+
+    if (hasBareRoutesAndSuffixedPrices) {
+      const sep = routeFormulaRules?.urbanRuralSeparator ?? detectedUrbanSep ?? '-';
+      const uLbl = routeFormulaRules?.urbanLabel || detectedUrbanLbl || 'Urban';
+      const rLbl = routeFormulaRules?.ruralLabel || detectedRuralLbl || 'Rural';
+
+      // Reconcile urbanMatchValue / ruralMatchValue against actual values inside urbanAreaMap
+      const areaVals = new Set(urbanAreaMap.map((m) => normToken(m[1])));
+      let uMatch = routeFormulaRules?.urbanMatchValue;
+      let rMatch = routeFormulaRules?.ruralMatchValue;
+      if (!uMatch && !rMatch) {
+        if (areaVals.has(normToken(uLbl))) uMatch = uLbl;
+        else if (areaVals.has('noithanh')) uMatch = 'Noi Thanh';
+      } else if (uMatch && !areaVals.has(normToken(uMatch)) && areaVals.has(normToken(uLbl))) {
+        uMatch = uLbl;
+      } else if (rMatch && !areaVals.has(normToken(rMatch)) && areaVals.has(normToken(rLbl))) {
+        rMatch = rLbl;
+      }
+
+      // Enrich missing urbanAreaMap districts from mergedSamples if we just activated appendUrbanRural
+      if (!routeFormulaRules?.appendUrbanRural && mergedSamples.length > 0) {
+        const existingAreaKeys = new Set(urbanAreaMap.map((m) => getZoneOrRouteKey(m[0])));
+        for (const s of mergedSamples) {
+          const sTuyen = String(s.Tuyen || '').trim();
+          if (!sTuyen || !s.DenQuan) continue;
+          const areaKey = getZoneOrRouteKey(s.DenQuan);
+          if (!areaKey || existingAreaKeys.has(areaKey)) continue;
+          if (sTuyen.toLowerCase().endsWith(`${sep}${uLbl}`.toLowerCase())) {
+            urbanAreaMap.push([s.DenQuan, uMatch || 'Noi Thanh']);
+            existingAreaKeys.add(areaKey);
+          } else if (sTuyen.toLowerCase().endsWith(`${sep}${rLbl}`.toLowerCase())) {
+            urbanAreaMap.push([s.DenQuan, rMatch || 'Ngoai Thanh']);
+            existingAreaKeys.add(areaKey);
+          }
+        }
+      }
+
+      routeFormulaRules = {
+        ...(routeFormulaRules || {}),
+        appendUrbanRural: true,
+        urbanRuralSeparator: sep,
+        urbanLabel: uLbl,
+        ruralLabel: rLbl,
+        ...(uMatch ? { urbanMatchValue: uMatch } : {}),
+        ...(rMatch ? { ruralMatchValue: rMatch } : {}),
+        urbanLookupField: routeFormulaRules?.urbanLookupField || 'DenQuan',
+        ...(urbanAreaMap.length > 0 ? { urbanAreaMap } : {}),
+      };
+    }
+
+    // Reconcile sameProvincePrefix & sameProvinceDirect with Price tier codes
+    let sameProvPrefix = routeFormulaRules?.sameProvincePrefix;
+    if (!sameProvPrefix) {
+      const sameProvSample = mergedSamples.find(
+        (s) =>
+          s.TuTinh &&
+          s.DenTinh &&
+          getProvinceCanonicalKey(s.TuTinh) === getProvinceCanonicalKey(s.DenTinh) &&
+          String(s.Tuyen || '').trim()
+      );
+      if (sameProvSample) {
+        const rawT = String(sameProvSample.Tuyen || '').trim();
+        sameProvPrefix = rawT
+          .replace(/[-–_\s]+(urban|rural|noithanh|ngoaithanh|nt|ngt)$/i, '')
+          .trim();
+      } else if (priceCodeByNorm.has('noitinh')) {
+        sameProvPrefix = priceCodeByNorm.get('noitinh');
+      } else {
+        const suffixedNoiTinh = prices.find((p) => /^noitinh([-_ ]|$)/i.test(normToken(p.code)));
+        if (suffixedNoiTinh) {
+          sameProvPrefix = suffixedNoiTinh.code
+            .replace(/[-–_\s]+(urban|rural|noithanh|ngoaithanh|nt|ngt)$/i, '')
+            .trim();
+        }
+      }
+    }
+
+    if (sameProvPrefix) {
+      const normPrefix = getZoneOrRouteKey(sameProvPrefix);
+      const exactSameProvInPrice = priceCodeByNorm.has(normPrefix);
+      const sep = routeFormulaRules?.urbanRuralSeparator ?? '-';
+      const uLbl = routeFormulaRules?.urbanLabel || 'Urban';
+      const hasSuffixedSameProvInPrice =
+        priceCodeByNorm.has(getZoneOrRouteKey(`${sameProvPrefix}${sep}${uLbl}`)) ||
+        Array.from(priceCodeByNorm.keys()).some(
+          (k) => k.startsWith(normPrefix) && k.length > normPrefix.length
+        );
+      const reconciledDirect = exactSameProvInPrice
+        ? true
+        : hasSuffixedSameProvInPrice
+          ? false
+          : routeFormulaRules?.sameProvinceDirect;
+
+      routeFormulaRules = {
+        ...(routeFormulaRules || {}),
+        sameProvincePrefix: sameProvPrefix,
+        ...(reconciledDirect !== undefined ? { sameProvinceDirect: reconciledDirect } : {}),
+      };
+    }
+  }
 
   if (joinedCount > 0) {
     learnedNotes.push(
@@ -3408,6 +5260,21 @@ export function learnTariffFromWorkbook(
     dataBiLearn.detectedBaseMinKg ??
     (flatBrackets.length > 0 ? flatBrackets[flatBrackets.length - 1].maxKg ?? 0 : 0);
 
+  const selectedColumnSummary: string[] = [];
+  if (dataBiLearn.routeRawHeader) {
+    selectedColumnSummary.push(
+      `Tuyến: ${dataBiLearn.routeColLetter ? `${dataBiLearn.routeColLetter} (${dataBiLearn.routeRawHeader})` : dataBiLearn.routeRawHeader} [${dataBiLearn.routeSourceMode === 'raw_column' ? 'Đọc từ cột Raw' : 'Công thức Route/Zone'}]`
+    );
+  }
+  const weightHeaderLabel =
+    dataBiLearn.selectedHeaders[dataBiLearn.weightField] ||
+    dataBiLearn.selectedHeaders['KLTinhCuoc'];
+  if (weightHeaderLabel) {
+    selectedColumnSummary.push(
+      `Cân nặng: ${dataBiLearn.weightField} (${weightHeaderLabel})`
+    );
+  }
+
   const initialConfig: CustomerConfig = {
     maKH,
     shortName,
@@ -3418,6 +5285,16 @@ export function learnTariffFromWorkbook(
     routingMode,
     zoneSourceField: dataBiLearn.zoneSourceField,
     ...(routeFormulaRules ? { routeFormulaRules } : {}),
+    learnedColumns: {
+      ...(colRoleOverrides && Object.keys(colRoleOverrides).length > 0
+        ? { colRoleOverrides }
+        : {}),
+      selectedHeaders: dataBiLearn.selectedHeaders,
+      routeSourceMode: dataBiLearn.routeSourceMode,
+      routeColLetter: dataBiLearn.routeColLetter,
+      routeRawHeader: dataBiLearn.routeRawHeader,
+      weightSourceRawHeader: dataBiLearn.weightSourceRawHeader,
+    },
     pricingMethod: 'dynamic_brackets',
     weightBrackets,
     pricingFormula: {
@@ -3490,6 +5367,72 @@ export function learnTariffFromWorkbook(
     );
   }
 
+  // Build concise 3-stage summary of how PhiGiaoHang is calculated for this customer
+  const buildLearnedRuleSummary = (): {
+    routeRule: string;
+    weightRule: string;
+    priceRule: string;
+  } => {
+    const rfr = finalConfig.routeFormulaRules;
+    let routeRule = '';
+    if (finalConfig.learnedColumns?.routeSourceMode === 'raw_column' && finalConfig.learnedColumns.routeRawHeader) {
+      routeRule = `Đọc trực tiếp cột "${finalConfig.learnedColumns.routeRawHeader}" (${finalConfig.learnedColumns.routeColLetter || '?'})`;
+    } else {
+      const routeParts: string[] = [];
+      if (rfr?.sameProvincePrefix) {
+        routeParts.push(
+          `Cùng Tỉnh → "${rfr.sameProvincePrefix}"${rfr.sameProvinceDirect ? ' (giữ nguyên)' : ''}`
+        );
+      }
+      if (finalConfig.routingMode === 'zone') {
+        const orientTxt =
+          calibrated.orientationUsed === 'col_to_row'
+            ? 'Cột Vùng đi × Dòng Vùng đến'
+            : 'Dòng Vùng đi × Cột Vùng đến';
+        routeParts.push(
+          `Khác Tỉnh tra Vùng (${mapping.zoneSheet || 'Zone'}) → ma trận ${mapping.routeSheet || 'Route'} (${orientTxt})`
+        );
+      } else {
+        routeParts.push(`Tra cặp Tỉnh trực tiếp (${mapping.routeSheet || 'Route'})`);
+      }
+      if (rfr?.appendUrbanRural) {
+        const sep = rfr.urbanRuralSeparator ?? '-';
+        const uLbl = rfr.urbanLabel || 'Urban';
+        const rLbl = rfr.ruralLabel || 'Rural';
+        routeParts.push(
+          `ghép "${sep}${uLbl}/${sep}${rLbl}" theo ${rfr.urbanLookupField || 'DenQuan'}`
+        );
+      }
+      routeRule = routeParts.join(' · ');
+    }
+
+    const pf = finalConfig.pricingFormula;
+    const wfName =
+      pf?.weightField === 'MAX_TL_KL'
+        ? 'MAX(TL thực tế, KL quy đổi)'
+        : pf?.weightField || 'KLTinhCuoc';
+    const stepTxt =
+      (pf?.roundingStepKg ?? 1) === 0
+        ? 'kg thực tế'
+        : `làm tròn bậc ${pf?.roundingStepKg ?? 1}kg`;
+    const modeTxt =
+      pf?.mode === 'base_plus_excess'
+        ? `phí nền + vượt mỗi ${pf.roundingStepKg || 1}kg (mốc >${pf.baseMinKg || 0}kg)`
+        : pf?.mode === 'total_times_rate'
+          ? 'Tổng kg × Đơn giá khung'
+          : pf?.mode === 'flat_bracket'
+            ? 'Trọn gói theo khung cân nặng'
+            : 'Cộng dồn nhiều nấc';
+    const weightRule = `${wfName} (${pf?.weightUnit === 'kg' ? 'kg' : 'g → kg'}) · ${stepTxt} · ${modeTxt}`;
+
+    const bracketsLabel = (finalConfig.weightBrackets || []).map((b) => b.label).join(' | ');
+    const priceRule = `Dò Tuyến trên "${mapping.priceSheet || 'Price'}" (${finalConfig.prices.length} tuyến) · ${finalConfig.weightBrackets?.length || 0} khung: ${bracketsLabel || '—'}`;
+
+    return { routeRule, weightRule, priceRule };
+  };
+
+  const learnedRuleSummary = buildLearnedRuleSummary();
+
   finalConfig.learnedMeta = {
     sourceFileName: fileName,
     sheetMapping: {
@@ -3509,6 +5452,8 @@ export function learnTariffFromWorkbook(
     routeMatrixOrientation:
       routeStructure === 'matrix_2d' ? calibrated.orientationUsed : undefined,
     ...(skippedVerifyFields.length > 0 ? { skippedVerifyFields } : {}),
+    ...(selectedColumnSummary.length > 0 ? { selectedColumnSummary } : {}),
+    learnedRuleSummary,
     warnings: questionsForUser,
     importedAt: new Date().toISOString(),
   };
@@ -3525,12 +5470,14 @@ export function learnTariffFromWorkbook(
     sampleZoneMatch: verification.sampleZoneMatch,
     sampleSurchargeMatch: verification.sampleSurchargeMatch,
     mismatches: verification.mismatches,
+    matchedSamples: verification.samples,
     learnedNotes,
     questionsForUser,
     routeStructure,
     matrixOrientations,
     detectedFormulaColumns: dataBiLearn.detectedFormulaColumns,
     dataBiDiagnostic: dataBiLearn.diagnostic,
+    learnedRuleSummary,
     formulaSamples: combinedFormulas,
   };
 }

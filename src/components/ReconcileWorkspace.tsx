@@ -28,10 +28,12 @@ import {
 } from '../types/billing';
 import {
   calculateOrderCharges,
+  extractOrderWeightGrams,
   formatNum,
   formatVND,
   getEffectivePricingMethod,
   parseFlexibleDate,
+  readConfiguredOrderValue,
   resolveProvinceOrFromQuan,
 } from '../utils/pricingEngine';
 import { buildExportFilename } from '../utils/excelExport';
@@ -223,17 +225,20 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
 
     const q = searchQuery.trim().toLowerCase();
     if (q) {
-      list = list.filter(
-        (x) =>
+      list = list.filter((x) => {
+        const tuTinh = String(readConfiguredOrderValue(x.raw, activeConfig, 'TuTinh') ?? '');
+        const denTinh = String(readConfiguredOrderValue(x.raw, activeConfig, 'DenTinh') ?? '');
+        return (
           String(x.raw.MaDH || '').toLowerCase().includes(q) ||
           String(x.raw.MaDHShop || '').toLowerCase().includes(q) ||
-          String(x.raw.TuTinh || '').toLowerCase().includes(q) ||
-          String(x.raw.DenTinh || '').toLowerCase().includes(q) ||
+          tuTinh.toLowerCase().includes(q) ||
+          denTinh.toLowerCase().includes(q) ||
           String(x.calc.routeCode || '').toLowerCase().includes(q)
-      );
+        );
+      });
     }
     return list;
-  }, [reconciledOrders, orderFilter, searchQuery]);
+  }, [reconciledOrders, orderFilter, searchQuery, activeConfig]);
 
   const displayedOrders = filteredOrders.slice(0, 300);
 
@@ -609,6 +614,20 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
                       <span className="text-emerald-700 font-semibold"> · Khớp 100% mẫu</span>
                     )}
                   </span>
+                  {activeConfig.learnedMeta?.selectedColumnSummary &&
+                    activeConfig.learnedMeta.selectedColumnSummary.length > 0 && (
+                      <span className="text-[11px] text-slate-600 block truncate mt-0.5">
+                        {activeConfig.learnedMeta.selectedColumnSummary.join(' · ')}
+                      </span>
+                    )}
+                  {activeConfig.learnedMeta?.learnedRuleSummary?.routeRule && (
+                    <span
+                      className="text-[11px] text-slate-500 block truncate mt-0.5"
+                      title={`${activeConfig.learnedMeta.learnedRuleSummary.routeRule} · ${activeConfig.learnedMeta.learnedRuleSummary.weightRule}`}
+                    >
+                      Rule Tuyến: {activeConfig.learnedMeta.learnedRuleSummary.routeRule}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span className="text-slate-500 block text-[11px]">Quy tắc phụ phí</span>
@@ -905,16 +924,24 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap text-slate-700">
                           <span className="font-medium">
-                            {resolveProvinceOrFromQuan(r.TuTinh, r.TuQuan, activeConfig)}
+                            {resolveProvinceOrFromQuan(
+                              readConfiguredOrderValue(r, activeConfig, 'TuTinh'),
+                              readConfiguredOrderValue(r, activeConfig, 'TuQuan'),
+                              activeConfig
+                            )}
                           </span>
                           <span className="text-slate-400 mx-1">→</span>
                           <span className="font-medium">
-                            {resolveProvinceOrFromQuan(r.DenTinh, r.DenQuan, activeConfig)}
+                            {resolveProvinceOrFromQuan(
+                              readConfiguredOrderValue(r, activeConfig, 'DenTinh'),
+                              readConfiguredOrderValue(r, activeConfig, 'DenQuan'),
+                              activeConfig
+                            )}
                           </span>
                           {c.isVSVX && (
                             <span
                               className="ml-1.5 text-[11px] font-semibold text-ghn-orange"
-                              title={r.DenQuan}
+                              title={String(readConfiguredOrderValue(r, activeConfig, 'DenQuan') || '')}
                             >
                               · VSVX
                             </span>
@@ -924,7 +951,9 @@ export const ReconcileWorkspace: React.FC<ReconcileWorkspaceProps> = ({
                           {c.routeCode}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                          {formatNum(r.KLTinhCuoc)}
+                          {formatNum(
+                            extractOrderWeightGrams(r, activeConfig?.pricingFormula, activeConfig)
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-800">
                           {formatNum(c.phiGiaoHang)}

@@ -63,29 +63,69 @@ const HEADER_ALIASES: Record<string, string> = {
 
   tuquan: 'TuQuan',
   tu_quan: 'TuQuan',
+  tuquanhuyen: 'TuQuan',
+  quandi: 'TuQuan',
+  quanhuyendi: 'TuQuan',
+  quanhuyengui: 'TuQuan',
+  quangui: 'TuQuan',
   denquan: 'DenQuan',
   den_quan: 'DenQuan',
+  denquanhuyen: 'DenQuan',
+  quanden: 'DenQuan',
+  quanhuyenden: 'DenQuan',
+  quanhuyennhan: 'DenQuan',
+  quannhan: 'DenQuan',
   tutinh: 'TuTinh',
   tu_tinh: 'TuTinh',
+  tutinhtp: 'TuTinh',
+  tinhdi: 'TuTinh',
+  tinhgui: 'TuTinh',
+  tinhthanhdi: 'TuTinh',
+  tinhthanhgui: 'TuTinh',
   dentinh: 'DenTinh',
   den_tinh: 'DenTinh',
+  dentinhtp: 'DenTinh',
+  tinhden: 'DenTinh',
+  tinhnhan: 'DenTinh',
+  tinhthanhden: 'DenTinh',
+  tinhthanhnhan: 'DenTinh',
 
   trangthai: 'TrangThai',
   trang_thai: 'TrangThai',
+  tinhtrang: 'TrangThai',
   tinhtrangdonhang: 'TrangThai',
 
   goicuoc: 'GoiCuoc',
   tlthucte: 'TLThucTe',
+  khoiluongthuc: 'TLThucTe',
+  khoiluongthucte: 'TLThucTe',
+  trongluongthuc: 'TLThucTe',
+  trongluongthucte: 'TLThucTe',
   klquydoi: 'KLQuyDoi',
+  khoiluongquydoi: 'KLQuyDoi',
+  trongluongquydoi: 'KLQuyDoi',
   kltinhcuoc: 'KLTinhCuoc',
+  kltinhcuocg: 'KLTinhCuoc',
+  kltinhcuocgr: 'KLTinhCuoc',
+  kltinhcuockg: 'KLTinhCuoc',
+  klcuoc: 'KLTinhCuoc',
+  khoiluongtinhcuoc: 'KLTinhCuoc',
+  trongluongtinhcuoc: 'KLTinhCuoc',
   trongluong: 'KLTinhCuoc',
+  khoiluong: 'KLTinhCuoc',
+  cannang: 'KLTinhCuoc',
+  weight: 'KLTinhCuoc',
 
   codamount: 'CODAmount',
   tienthuho: 'CODAmount',
   giatrikhaigia: 'GiaTriKhaiGia',
+  khaigia: 'GiaTriKhaiGia',
   phidvkhiagia: 'PhiDVKhiaGia',
   phidvkhaigia: 'PhiDVKhiaGia',
+  phikhaigia: 'PhiDVKhiaGia',
   phigiaohang: 'PhiGiaoHang',
+  cuocchinh: 'PhiGiaoHang',
+  cuocvanchuyen: 'PhiGiaoHang',
   phigt1p: 'PhiGT1P',
   phitrahang: 'PhiTraHang',
   phigiaolai: 'PhiGiaoLai',
@@ -100,6 +140,7 @@ const HEADER_ALIASES: Record<string, string> = {
   miencuoc: 'MienCuoc',
   lidomiencuoc: 'LiDoMienCuoc',
   tongcuoc: 'TongCuoc',
+  tongtiencuoc: 'TongCuoc',
   loaidonhang: 'LoaiDonHang',
   tuyen: 'Tuyen',
   loaidichvu: 'LoaiDichVu',
@@ -140,11 +181,29 @@ function normalizeHeaderToken(raw: unknown): string {
     .toLowerCase();
 }
 
+function resolveAliasWithStrippedUnits(trimmed: string, token: string): string {
+  if (HEADER_ALIASES[token]) return HEADER_ALIASES[token];
+  if (/(chenhlech|sailech|\blech|diff|sosanh)/.test(token)) return '';
+  const withoutParens = trimmed.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  const strippedToken = normalizeHeaderToken(withoutParens);
+  if (strippedToken && HEADER_ALIASES[strippedToken]) return HEADER_ALIASES[strippedToken];
+  if (token.startsWith('kltinhcuoc') || token.startsWith('khoiluongtinhcuoc') || token.startsWith('trongluongtinhcuoc')) {
+    return 'KLTinhCuoc';
+  }
+  if (token.startsWith('tlthucte') || token.startsWith('khoiluongthuc') || token.startsWith('trongluongthuc')) {
+    return 'TLThucTe';
+  }
+  if (token.startsWith('klquydoi') || token.startsWith('khoiluongquydoi') || token.startsWith('trongluongquydoi')) {
+    return 'KLQuyDoi';
+  }
+  return '';
+}
+
 function mapCanonicalHeader(raw: unknown): { canonical: string; isExact: boolean; token: string } {
   const trimmed = String(raw ?? '').trim();
   if (!trimmed) return { canonical: '', isExact: false, token: '' };
   const token = normalizeHeaderToken(trimmed);
-  const canonical = HEADER_ALIASES[token] || trimmed;
+  const canonical = resolveAliasWithStrippedUnits(trimmed, token) || trimmed;
   const isExact = token === 'makh' || token === 'madh' || canonical === trimmed;
   return { canonical, isExact, token };
 }
@@ -177,6 +236,7 @@ interface HeaderScanResult {
   headerRowNum: number | null;
   colIndices: number[];
   colToKey: Map<number, string>;
+  colToRawHeader: Map<number, string>;
   maKHColIdx: number;
   detectedHeaders: string[];
   availableColumns: SheetColumnCandidate[];
@@ -305,6 +365,7 @@ function scanSheetHeader(
       headerRowNum: null,
       colIndices: [],
       colToKey: new Map(),
+      colToRawHeader: new Map(),
       maKHColIdx: -1,
       detectedHeaders: [],
       availableColumns: sampleColumns,
@@ -315,6 +376,7 @@ function scanSheetHeader(
 
   const colIndices: number[] = [];
   const colToKey = new Map<number, string>();
+  const colToRawHeader = new Map<number, string>();
   const detectedHeaders: string[] = [];
   const availableColumns: SheetColumnCandidate[] = [];
   let maKHColIdx = -1;
@@ -329,6 +391,7 @@ function scanSheetHeader(
 
     colIndices.push(c);
     colToKey.set(c, canonical);
+    colToRawHeader.set(c, rawHeader);
     detectedHeaders.push(canonical);
     availableColumns.push({ colIdx: c, rawHeader, canonicalKey: canonical });
 
@@ -349,6 +412,7 @@ function scanSheetHeader(
     headerRowNum: bestRow,
     colIndices,
     colToKey,
+    colToRawHeader,
     maKHColIdx,
     detectedHeaders,
     availableColumns,
@@ -584,6 +648,15 @@ export function readAndParseSingleSheet(
       if (val !== '') populatedCount++;
       if (obj[key] === undefined || obj[key] === '') {
         obj[key] = val;
+      }
+      const rawHeader = scan.colToRawHeader.get(c);
+      if (rawHeader && rawHeader !== key && (obj[rawHeader] === undefined || obj[rawHeader] === '')) {
+        obj[rawHeader] = val;
+      }
+      const colLetter = XLSX.utils.encode_col(c);
+      obj[`__COL__${colLetter}`] = val;
+      if (rawHeader) {
+        obj[`__HDR__${colLetter}`] = rawHeader;
       }
     }
 
